@@ -19,6 +19,8 @@ pub struct Config {
     pub hide_sessions: Vec<String>,
     /// Prefix for X sessions; must start the client by absolute path.
     pub x_wrapper: String,
+    /// List a built-in "Shell" session: the user's login shell on the console.
+    pub console_shell: bool,
     /// `auto`, `truecolor`, `256` or `console`.
     pub profile: String,
     /// Animation frame rate; 0 turns animations off.
@@ -27,6 +29,13 @@ pub struct Config {
     pub cache_dir: String,
     /// Empty cells around the screen edge and between panes (at most 10).
     pub gap: u16,
+    /// Neighbouring panes share one border line; `gap` is then ignored.
+    pub shared_borders: bool,
+    /// Pane outlines: `#rrggbb`, `black` or `terminal`. Unset = dark grey
+    /// (the login box: the terminal's text colour).
+    pub border_color: Option<String>,
+    /// Text labels (hostname, `user:` / `pass:`, the usage meter's).
+    pub label_color: Option<String>,
     /// Screen background behind and between panes: `terminal` (the
     /// terminal's own, e.g. alacritty's grey), `black`, or `#rrggbb`.
     pub background: String,
@@ -93,6 +102,16 @@ pub struct PaneConfig {
     /// What this pane's black pixels and blank cells show (`terminal`,
     /// `black` or `#rrggbb`); unset = the screen's `background`.
     pub background: Option<String>,
+    /// `usage` only: comma separated graphs, see [`jgreet_anim::Meter`].
+    pub meter: Option<String>,
+    /// `flag` only: which flag, see [`jgreet_anim::Design`].
+    pub flag: Option<String>,
+    /// `clock` only: show seconds.
+    #[serde(default)]
+    pub seconds: bool,
+    /// This pane's outline and labels; unset = the screen's.
+    pub border_color: Option<String>,
+    pub label_color: Option<String>,
 }
 
 /// A background setting: `Some(None)` = the terminal's own, `Some(Some(c))`
@@ -114,6 +133,19 @@ pub fn parse_background(s: &str) -> Option<Option<jgreet_render::Rgb>> {
         g: byte(2)?,
         b: byte(4)?,
     }))
+}
+
+/// Drops an unreadable colour setting, with a warning.
+fn check_color(key: &str, value: &mut Option<String>, warnings: &mut Vec<String>) {
+    if value
+        .as_deref()
+        .is_some_and(|v| parse_background(v).is_none())
+    {
+        warnings.push(format!(
+            "bad {key} {:?} (terminal, black or #rrggbb); ignored",
+            value.take().unwrap_or_default()
+        ));
+    }
 }
 
 fn yes() -> bool {
@@ -144,6 +176,11 @@ impl PaneConfig {
             fit: None,
             pulse: None,
             background: None,
+            meter: None,
+            flag: None,
+            seconds: false,
+            border_color: None,
+            label_color: None,
         }
     }
 
@@ -160,10 +197,14 @@ impl Default for Config {
             // LightDM's stub: `Exec=default` only means something to LightDM.
             hide_sessions: vec!["lightdm-xsession".into()],
             x_wrapper: "startx /usr/bin/env".into(),
+            console_shell: true,
             profile: "auto".into(),
             fps: 30,
             cache_dir: "/var/cache/jojessgreet".into(),
             gap: 1,
+            shared_borders: false,
+            border_color: None,
+            label_color: None,
             background: "terminal".into(),
             display: DisplayConfig::default(),
             // A 3 x 3 grid at 0/33/67% (33/34/33 wide and tall); `gap` spaces it.
@@ -239,6 +280,30 @@ impl Config {
                 ));
             }
         }
+        check_color("border_color", &mut cfg.border_color, &mut warnings);
+        check_color("label_color", &mut cfg.label_color, &mut warnings);
+        for p in &mut cfg.panes {
+            check_color("pane border_color", &mut p.border_color, &mut warnings);
+            check_color("pane label_color", &mut p.label_color, &mut warnings);
+        }
+        for p in &cfg.panes {
+            let unknown = jgreet_anim::Meter::parse_list(p.meter.as_deref().unwrap_or("")).1;
+            if !unknown.is_empty() {
+                warnings.push(format!(
+                    "unknown meter {:?} (cpu, gpu, mem, swap or net); ignored",
+                    unknown.join(",")
+                ));
+            }
+        }
+        for p in &cfg.panes {
+            if let Some(f) = &p.flag
+                && jgreet_anim::Design::from_name(f).is_none()
+            {
+                warnings.push(format!(
+                    "unknown flag {f:?} (trans, progress, pride, bi, pan, nonbinary or lesbian); using trans"
+                ));
+            }
+        }
         cfg.fps = cfg.fps.min(60);
         cfg.gap = cfg.gap.min(10);
         let ok_mode = cfg.display.mode.split_once('x').is_some_and(|(w, h)| {
@@ -252,7 +317,7 @@ impl Config {
             cfg.display.mode = DisplayConfig::default().mode;
         }
         cfg.panes.retain(|p| {
-            let ok_anim = matches!(p.anim.as_str(), "life" | "plasma" | "fire" | "matrix" | "bonsai" | "bonsai-sakura" | "rainstorm" | "thunderstorm" | "fog" | "warp" | "gif" | "login");
+            let ok_anim = matches!(p.anim.as_str(), "life" | "plasma" | "fire" | "matrix" | "bonsai" | "bonsai-sakura" | "rainstorm" | "thunderstorm" | "fog" | "warp" | "smoke" | "usage" | "aquarium" | "clock" | "flag" | "fox" | "gif" | "login");
             let ok_file = p.anim != "gif" || p.file.as_deref().is_some_and(clip_ref_ok);
             let ok_glyphs = p
                 .glyphs

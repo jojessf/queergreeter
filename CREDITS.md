@@ -66,8 +66,10 @@ fifo's own credits, which carry over to those animations:
 ## Our own
 
 `rainstorm.rs`, `thunderstorm.rs`, `fog.rs` (own value noise), `warp.rs`,
-`matrix.rs` and `effect.rs` (the keypress pulse, generalised from the plasma
+`matrix.rs`, `usage.rs`, `aquarium.rs`, `clock.rs`, `flag.rs`, `fox.rs` and `effect.rs` (the keypress pulse, generalised from the plasma
 pane's) draw on no outside code or specific source.
+
+`smoke.rs` is a Rust port of JojessF's own `pretty.sh` fluid simulation.
 
 ## Assets
 

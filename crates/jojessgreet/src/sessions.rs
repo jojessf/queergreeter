@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 pub enum Kind {
     X11,
     Wayland,
+    /// The built-in login shell, on the console.
+    Console,
 }
 
 impl Kind {
@@ -19,6 +21,15 @@ impl Kind {
         match self {
             Kind::X11 => "x11",
             Kind::Wayland => "wayland",
+            Kind::Console => "console",
+        }
+    }
+
+    /// Value for `XDG_SESSION_TYPE`.
+    pub fn session_type(self) -> &'static str {
+        match self {
+            Kind::Console => "tty",
+            other => other.label(),
         }
     }
 }
@@ -31,6 +42,7 @@ pub struct Session {
     /// `Exec` with field codes stripped, split into arguments.
     pub exec: Vec<String>,
     pub kind: Kind,
+    /// The `.desktop` file; empty for the built-in shell.
     pub path: PathBuf,
 }
 
@@ -38,7 +50,7 @@ impl Session {
     /// The command greetd should run.
     pub fn command(&self, x_wrapper: &[String]) -> Vec<String> {
         match self.kind {
-            Kind::Wayland => self.exec.clone(),
+            Kind::Wayland | Kind::Console => self.exec.clone(),
             Kind::X11 => x_wrapper.iter().chain(&self.exec).cloned().collect(),
         }
     }
@@ -47,6 +59,25 @@ impl Session {
     pub fn label(&self) -> String {
         format!("{} · {}", self.name, self.kind.label())
     }
+}
+
+/// Appends the built-in "Shell" entry, unless a `.desktop` file already uses
+/// the id `shell`. It goes last, so it is never the fallback when something
+/// else is installed.
+///
+/// greetd runs the command through `/bin/sh`, which expands `$SHELL` to the
+/// user's login shell.
+pub fn add_console_shell(sessions: &mut Vec<Session>) {
+    if sessions.iter().any(|s| s.id == "shell") {
+        return;
+    }
+    sessions.push(Session {
+        id: "shell".into(),
+        name: "Shell".into(),
+        exec: vec!["${SHELL:-/bin/sh}".into(), "-l".into()],
+        kind: Kind::Console,
+        path: PathBuf::new(),
+    });
 }
 
 /// `$XDG_DATA_DIRS`, or the spec's default.
@@ -310,6 +341,19 @@ mod tests {
         assert_eq!(pick(&s, Some("deleted"), "Xfce Session"), 3);
         assert_eq!(pick(&s, None, "nothing"), 0);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn console_shell_goes_last_and_yields_to_a_file() {
+        let mut s = Vec::new();
+        add_console_shell(&mut s);
+        assert_eq!(s[0].label(), "Shell · console");
+        assert_eq!(s[0].kind.session_type(), "tty");
+        // No X wrapper.
+        let wrapper: Vec<String> = vec!["startx".into()];
+        assert_eq!(s[0].command(&wrapper), ["${SHELL:-/bin/sh}", "-l"]);
+        add_console_shell(&mut s);
+        assert_eq!(s.len(), 1);
     }
 
     #[test]

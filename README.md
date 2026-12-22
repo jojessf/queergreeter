@@ -51,7 +51,7 @@ XWayland): see **[docs/PACKAGES.md](docs/PACKAGES.md)**, or run
 
 - **Panes:** configurable rectangles (percent of the screen), each running an
   animation (`life`, `plasma`, `fire`, `matrix`, `bonsai`,
-  `bonsai-sakura`, `rainstorm`, `thunderstorm`, `fog`, `warp`) or a GIF clip
+  `bonsai-sakura`, `rainstorm`, `thunderstorm`, `fog`, `warp`, `smoke`, `usage`, `aquarium`, `clock`, `flag`, `fox`) or a GIF clip
   (`fit = contain | cover | stretch`), with optional borders, spaced by `gap`
   cells. One pane is the login box; others may sit under it.
 - **Login box:** hostname centred in the top border; `user:` / `pass:`
@@ -80,7 +80,8 @@ XWayland): see **[docs/PACKAGES.md](docs/PACKAGES.md)**, or run
 crates/
   jgreet-render/   cell graphics: Oklab, palettes, glyph sets, matcher
   jgreet-anim/     Animation trait, panes, pulse effect, life, plasma, fire, matrix,
-                   bonsai, bonsai-sakura, rain/thunderstorm, fog, warp, clip player
+                   bonsai, bonsai-sakura, rain/thunderstorm, fog, warp, smoke, usage, aquarium, clock,
+                   flag, fox, clip player
   jgreet-prerender/  GIF -> .jgclip, plus a terminal preview
   jojessgreet/     the greeter: config, sessions, greetd, remember, UI, display
 contrib/           launchers greetd runs (jojessgreet-x11, jojessgreet-cage),
@@ -151,28 +152,27 @@ Then point greetd at one of these in `/etc/greetd/config.toml`
 
 ## Switching to greetd (from LightDM, GDM, SDDM, ...)
 
-On Debian, only one display manager runs at boot; greetd's package hooks
-into the same "default display manager" choice the others use.
+Only one display manager runs at boot: whichever
+`/etc/systemd/system/display-manager.service` points to. Debian's greetd
+package has no chooser (`dpkg-reconfigure greetd` does nothing), so switch
+with `systemctl`.
 
 1. `sudo apt install greetd`, then `./install.sh` (above).
 2. In `/etc/greetd/config.toml`, under `[default_session]`, set `command` to
    one of the jojessgreet commands and keep `user = "_greetd"`. Keep the old
    command line there, commented out.
-3. Pick greetd as the display manager:
+3. Swap the display manager (use your current one for `sddm`):
    ```sh
-   sudo dpkg-reconfigure greetd      # choose "greetd" in the list
+   sudo systemctl disable sddm
+   sudo systemctl enable greetd
+   sudo systemctl set-default graphical.target
    ```
-   (Any display manager's `dpkg-reconfigure` asks the same question.) This
-   updates `/etc/X11/default-display-manager` and `display-manager.service`.
-4. Reboot. (`sudo systemctl restart display-manager` also works, but it
-   ends your current desktop session.)
+4. Reboot.
 
-**Going back:** `sudo dpkg-reconfigure lightdm` (or `gdm3`, `sddm`, ...) and
-choose it, then reboot. **If the greeter doesn't come up:** switch to a text
-console with Ctrl+Alt+F2, log in, put the old `command` back in
-`/etc/greetd/config.toml`, and `sudo systemctl restart greetd`.
-
-Not Debian: `sudo systemctl disable lightdm && sudo systemctl enable greetd`.
+**Going back:** `sudo systemctl disable greetd && sudo systemctl enable sddm`,
+then reboot. **If the greeter doesn't come up:** switch to a text console with
+Ctrl+Alt+F2, log in, put the old `command` back in `/etc/greetd/config.toml`,
+and `sudo systemctl restart greetd`.
 
 ## Try it
 
@@ -213,6 +213,9 @@ jgreet-prerender --preview some.gif     # how a GIF pane will look
 ```toml
 default_session = "i3"
 hide_sessions = ["lightdm-xsession"]
+shared_borders = false    # true: one line between neighbouring panes, no gap
+# border_color = "#f5a9b8" # pane outlines; label_color too; per pane as well
+console_shell = true      # "Shell · console": your login shell, no desktop
 x_wrapper = "startx /usr/bin/env"
 profile = "auto"          # auto | truecolor | 256 | console
 fps = 30                  # 0 = animations off
@@ -227,7 +230,7 @@ mode = "1920x1080"
 
 [[pane]]                  # x, y, w, h: percent of the screen
 anim = "life"             # life plasma fire matrix bonsai bonsai-sakura rainstorm
-                          # thunderstorm fog warp | gif | login; pulse = true: key pulse
+                          # thunderstorm fog warp smoke usage aquarium clock flag fox | gif | login; pulse = true: key pulse
 x = 0
 y = 0
 w = 33

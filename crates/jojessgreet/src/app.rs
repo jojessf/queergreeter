@@ -13,6 +13,7 @@ use jgreet_render::{GlyphSet, Renderer};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::symbols::merge::MergeStrategy;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
@@ -104,11 +105,26 @@ impl App {
                                 return None;
                             }
                         }
+                    } else if p.anim == "usage" {
+                        let list = p.meter.as_deref().unwrap_or("");
+                        Box::new(jgreet_anim::Usage::new(
+                            &jgreet_anim::Meter::parse_list(list).0,
+                        ))
+                    } else if p.anim == "clock" {
+                        Box::new(jgreet_anim::Clock::new().with_seconds(p.seconds))
+                    } else if p.anim == "flag" {
+                        let design = p.flag.as_deref().and_then(jgreet_anim::Design::from_name);
+                        Box::new(jgreet_anim::Flag::new(design.unwrap_or_default()))
                     } else {
                         jgreet_anim::by_name(&p.anim, &mut rng, glyphs)?
                     };
                     let pane = Pane::new(anim)
                         .with_background(bg_color(&renderer, p.background_rgb(&cfg.background)));
+                    let label = p.label_color.as_deref().or(cfg.label_color.as_deref());
+                    let pane = match label.and_then(|c| parse_background(c).flatten()) {
+                        Some(c) => pane.with_label_color(c),
+                        None => pane,
+                    };
                     let pane = match p.pulse {
                         Some(on) => pane.with_pulse(on),
                         None => pane,
@@ -333,7 +349,7 @@ impl App {
                 let wrapper = self.cfg.x_wrapper_args().unwrap_or_default();
                 let cmd = session.command(&wrapper);
                 let env = vec![
-                    format!("XDG_SESSION_TYPE={}", session.kind.label()),
+                    format!("XDG_SESSION_TYPE={}", session.kind.session_type()),
                     format!("XDG_SESSION_DESKTOP={}", session.id),
                 ];
                 self.stage = Stage::Starting;
@@ -359,6 +375,12 @@ impl App {
         let area = f.area();
         let border = Style::new().fg(Color::DarkGray);
         let gap = self.cfg.gap;
+        let shared = self.cfg.shared_borders;
+        let merge = if shared {
+            MergeStrategy::Exact
+        } else {
+            MergeStrategy::Replace
+        };
         let screen_bg = bg_color(
             &self.renderer,
             parse_background(&self.cfg.background).flatten(),
@@ -367,11 +389,19 @@ impl App {
             f.render_widget(Block::new().style(Style::new().bg(screen_bg)), area);
         }
         for (cfg, pane) in &mut self.panes {
-            let mut rect = pane_rect(cfg, area, gap);
+            let mut rect = if shared {
+                shared_rect(cfg, area)
+            } else {
+                pane_rect(cfg, area, gap)
+            };
             let pane_bg = bg_color(&self.renderer, cfg.background_rgb(&self.cfg.background));
             if cfg.border && rect.width > 2 && rect.height > 2 {
                 let block = Block::bordered()
-                    .border_style(border)
+                    .merge_borders(merge)
+                    .border_style(
+                        fg_color(&self.renderer, &cfg.border_color, &self.cfg.border_color)
+                            .map_or(border, |c| Style::new().fg(c)),
+                    )
                     .style(Style::new().bg(pane_bg));
                 let inner = block.inner(rect);
                 f.render_widget(block, rect);
@@ -388,8 +418,23 @@ impl App {
             .cloned()
             .unwrap_or_else(PaneConfig::login_default);
         let login_bg = bg_color(&self.renderer, login.background_rgb(&self.cfg.background));
-        let rect = login_rect(&login, area, gap);
-        f.render_widget(Clear, rect);
+        let rect = if shared {
+            grow_login(shared_rect(&login, area), area)
+        } else {
+            login_rect(&login, area, gap)
+        };
+        // Sharing borders: leave the lines already there so ours join them.
+        let border_fg = fg_color(&self.renderer, &login.border_color, &self.cfg.border_color)
+            .unwrap_or(Color::Reset);
+        let label_fg = fg_color(&self.renderer, &login.label_color, &self.cfg.label_color);
+        f.render_widget(
+            Clear,
+            if shared {
+                Block::bordered().inner(rect)
+            } else {
+                rect
+            },
+        );
         let dim = Style::new().fg(Color::DarkGray);
         let bold = Style::new().add_modifier(Modifier::BOLD);
         let cursor = |on: bool| Span::raw(if on { "▏" } else { "" });
@@ -433,12 +478,21 @@ impl App {
             [("user:".into(), user), (pass_label, pass)],
             env,
             &self.messages,
+            label_fg.unwrap_or(Color::DarkGray),
         );
         // Hostname centred in the top border, whatever the box's width.
-        let title = Line::from(format!(" {} ", self.hostname)).centered();
+        let title = Line::from(format!(" {} ", self.hostname))
+            .style(Style::new().fg(label_fg.unwrap_or(Color::Reset)))
+            .centered();
         f.render_widget(
             Paragraph::new(lines)
-                .block(Block::bordered().title(title))
+                .block(
+                    Block::bordered()
+                        .merge_borders(merge)
+                        // Not the panes' grey, even on a shared line.
+                        .border_style(Style::new().fg(border_fg))
+                        .title(title),
+                )
                 .style(Style::new().bg(login_bg)),
             rect,
         );
@@ -448,6 +502,13 @@ impl App {
 /// A background setting as a cell colour; `None` = the terminal's own.
 fn bg_color(renderer: &Renderer, rgb: Option<jgreet_render::Rgb>) -> Color {
     rgb.map_or(Color::Reset, |c| renderer.background(c))
+}
+
+/// A border or label setting (the pane's, else the screen's) as a text
+/// colour; `None` when neither is set.
+fn fg_color(renderer: &Renderer, pane: &Option<String>, screen: &Option<String>) -> Option<Color> {
+    let rgb = parse_background(pane.as_deref().or(screen.as_deref())?)?;
+    Some(rgb.map_or(Color::Reset, |c| renderer.foreground(c)))
 }
 
 /// A pane's rectangle: its percentages of the screen less `gap` cells all
@@ -475,12 +536,32 @@ fn pane_rect(p: &PaneConfig, area: Rect, gap: u16) -> Rect {
     Rect::new(inner.x + x0, inner.y + y0, x1 - x0, y1 - y0)
 }
 
+/// A pane's rectangle with `shared_borders`: no gaps, and a bordered pane
+/// reaches one cell into its right and lower neighbours, so both draw their
+/// border on the same line.
+fn shared_rect(p: &PaneConfig, area: Rect) -> Rect {
+    let mut r = pane_rect(p, area, 0);
+    if p.border {
+        if p.x + p.w < 100 && r.right() < area.right() {
+            r.width += 1;
+        }
+        if p.y + p.h < 100 && r.bottom() < area.bottom() {
+            r.height += 1;
+        }
+    }
+    r
+}
+
 /// The login box: its pane's rectangle, grown (around its centre, inside the
 /// screen) to at least MIN_LOGIN_W x MIN_LOGIN_H so it stays usable.
 fn login_rect(p: &PaneConfig, area: Rect, gap: u16) -> Rect {
+    grow_login(pane_rect(p, area, gap), area)
+}
+
+/// Grows `r` to the login box's minimum size.
+fn grow_login(r: Rect, area: Rect) -> Rect {
     const MIN_LOGIN_W: u16 = 30;
     const MIN_LOGIN_H: u16 = 5;
-    let r = pane_rect(p, area, gap);
     let (x, w) = grow(r.x, r.width, MIN_LOGIN_W, area.x, area.width);
     let (y, h) = grow(r.y, r.height, MIN_LOGIN_H, area.y, area.height);
     Rect::new(x, y, w, h)
@@ -514,8 +595,9 @@ fn login_lines(
     rows: [(String, Vec<Span<'static>>); 2],
     env: Line<'static>,
     messages: &[(String, Color)],
+    label_color: Color,
 ) -> Vec<Line<'static>> {
-    let dim = Style::new().fg(Color::DarkGray);
+    let label_style = Style::new().fg(label_color);
     let label_w = rows
         .iter()
         .map(|(l, _)| l.chars().count())
@@ -534,7 +616,7 @@ fn login_lines(
     for (label, value) in rows {
         let mut spans = vec![
             Span::raw(left.clone()),
-            Span::styled(format!("{label:>label_w$} "), dim),
+            Span::styled(format!("{label:>label_w$} "), label_style),
         ];
         spans.extend(value);
         out.push(Line::from(spans));
@@ -606,6 +688,66 @@ mod tests {
     }
 
     #[test]
+    fn shared_borders_are_single_lines_with_junctions() {
+        let toml = "shared_borders = true\ngap = 3\ncache_dir = \"/nonexistent\"\n\
+            [[pane]]\nanim = \"plasma\"\nx = 0\ny = 0\nw = 50\nh = 50\n\
+            [[pane]]\nanim = \"plasma\"\nx = 50\ny = 0\nw = 50\nh = 50\n\
+            [[pane]]\nanim = \"plasma\"\nx = 0\ny = 50\nw = 50\nh = 50\n\
+            [[pane]]\nanim = \"login\"\nx = 50\ny = 50\nw = 50\nh = 50\n";
+        let (cfg, warnings) = Config::parse(toml);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (_tx2, rx2) = std::sync::mpsc::channel();
+        let mut app = App::new(cfg, vec![], vec![], (tx, rx2), true);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let buf = term.backend().buffer();
+        let sym = |x, y| buf[(x, y)].symbol().to_string();
+        // No gap, whatever `gap` says.
+        assert_eq!(sym(0, 0), "┌");
+        assert_eq!(sym(119, 39), "┘");
+        // One line between neighbours, joined where they meet.
+        assert_eq!(sym(60, 0), "┬");
+        assert_eq!(sym(60, 5), "│");
+        assert_ne!(sym(59, 5), "│");
+        assert_ne!(sym(61, 5), "│");
+        assert_eq!(sym(0, 20), "├");
+        assert_eq!(sym(60, 20), "┼");
+        assert_eq!(sym(119, 20), "┤");
+        assert_eq!(sym(60, 39), "┴");
+    }
+
+    #[test]
+    fn border_and_label_colours_apply() {
+        let toml = "profile = \"truecolor\"\ncache_dir = \"/nonexistent\"\n\
+            border_color = \"#ff0000\"\nlabel_color = \"#00ff00\"\n\
+            [[pane]]\nanim = \"plasma\"\nx = 0\ny = 0\nw = 30\nh = 30\n\
+            border_color = \"#0000ff\"\n\
+            [[pane]]\nanim = \"login\"\nx = 40\ny = 40\nw = 50\nh = 50\n";
+        let (cfg, warnings) = Config::parse(toml);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (_tx2, rx2) = std::sync::mpsc::channel();
+        let mut app = App::new(cfg.clone(), vec![], vec![], (tx, rx2), true);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let buf = term.backend().buffer();
+        let area = Rect::new(0, 0, 120, 40);
+        let pane = pane_rect(&cfg.panes[0], area, 1);
+        assert_eq!(buf[(pane.x, pane.y)].fg, Color::Rgb(0, 0, 255));
+        let login = login_rect(&cfg.panes[1], area, 1);
+        assert_eq!(buf[(login.x, login.y)].fg, Color::Rgb(255, 0, 0));
+        // The hostname in the top border and the field labels.
+        let green = |y: u16| {
+            (login.x..login.right()).any(|x| buf[(x, y)].fg == Color::Rgb(0, 255, 0))
+        };
+        assert!(green(login.y));
+        assert!((login.y + 1..login.bottom() - 1).any(green));
+        let (_, warnings) = Config::parse("border_color = \"pink\"");
+        assert!(warnings.iter().any(|w| w.contains("border_color")));
+    }
+
+    #[test]
     fn screen_pane_and_login_backgrounds_are_painted() {
         let toml = "background = \"black\"\nprofile = \"truecolor\"\ncache_dir = \"/nonexistent\"\n\
             [[pane]]\nanim = \"plasma\"\nx = 0\ny = 0\nw = 30\nh = 30\nbackground = \"#102030\"\n\
@@ -673,7 +815,7 @@ mod tests {
 
     #[test]
     fn login_text_is_centred_and_colon_aligned() {
-        let lines = login_lines(52, 9, rows("jojess", ""), env("i3 · x11"), &[]);
+        let lines = login_lines(52, 9, rows("jojess", ""), env("i3 · x11"), &[], Color::DarkGray);
         // 3 rows + 1 spacer = 4 lines in 9: 2 blank above, 3 below.
         assert_eq!(lines.len(), 6);
         assert!(lines[..2].iter().all(|l| text(l).is_empty()));
@@ -695,6 +837,7 @@ mod tests {
             rows("jojessfurryqueer", "••••"),
             env("sway · wayland"),
             &[],
+            Color::DarkGray,
         );
         assert_eq!(text(&typed[2]).find(':'), Some(colon));
     }
@@ -715,14 +858,14 @@ mod tests {
     #[test]
     fn login_messages_centre_alone_and_short_boxes_shed_lines() {
         let msgs = vec![("login failed".to_string(), Color::Red)];
-        let lines = login_lines(52, 9, rows("a", ""), env("i3"), &msgs);
+        let lines = login_lines(52, 9, rows("a", ""), env("i3"), &msgs, Color::DarkGray);
         let last = lines.last().unwrap();
         assert_eq!(text(last), "login failed");
         assert_eq!(last.alignment, Some(ratatui::layout::Alignment::Center));
         // 3 rows + 2 spacers + 1 message = 6 lines in 9: 1 blank above.
         assert_eq!(lines.len(), 7);
         // A 3-row box keeps the fields and the picker, no spacers or messages.
-        let tight = login_lines(52, 3, rows("a", ""), env("i3"), &msgs);
+        let tight = login_lines(52, 3, rows("a", ""), env("i3"), &msgs, Color::DarkGray);
         assert_eq!(tight.len(), 3);
         assert!(tight[..2].iter().all(|l| text(l).contains(':')));
         assert_eq!(text(&tight[2]), "◂ i3 ▸");

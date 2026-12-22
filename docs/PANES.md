@@ -9,7 +9,7 @@ console.
 
 | Kind | Status | Notes |
 |---|---|---|
-| Procedural animation (`life`, `plasma`, `fire`, `matrix`, `bonsai`, `bonsai-sakura`, `rainstorm`, `thunderstorm`, `fog`, `warp`) | ✅ | Implements `Animation`; computed every frame. |
+| Procedural animation (`life`, `plasma`, `fire`, `matrix`, `bonsai`, `bonsai-sakura`, `rainstorm`, `thunderstorm`, `fog`, `warp`, `smoke`, `usage`, `aquarium`, `clock`, `flag`, `fox`) | ✅ | Implements `Animation`; computed every frame. |
 | Pre-rendered GIF (`gif`) | ✅ | Decoded ahead of time by `jgreet-prerender`; the greeter only plays clips back (see below). |
 | Still image (PNG) | 🧪 planned | Same route as GIFs. |
 | Other terminal programs (cmatrix, cava, …) | 🚫 not planned | Would need a pty + terminal emulator inside the greeter, running arbitrary programs as `_greetd` on the login screen. Port the effect as an `Animation` instead. |
@@ -21,7 +21,8 @@ In `/etc/jojessgreet/config.toml` (see `sample.config.toml`):
 ```toml
 [[pane]]
 anim = "plasma"      # life | plasma | fire | matrix | bonsai | bonsai-sakura |
-                     # rainstorm | thunderstorm | fog | warp | gif | login
+                     # rainstorm | thunderstorm | fog | warp | smoke | usage |
+                     # aquarium | clock | flag | fox | gif | login
 pulse = true         # optional: keypress ring + flash (any pane, gif too)
 x = 75               # left edge, percent of screen width
 y = 0                # top edge, percent of screen height
@@ -47,6 +48,13 @@ fit = "cover"        # gif only, optional: contain (default) | cover | stretch
   between panes. Lay panes out edge to edge (e.g. 0/33/67%, 33/34/33 wide)
   and each pair gets exactly `gap` cells between their borders, at any
   screen size or font.
+- `shared_borders = true` (top level): neighbouring panes share one border
+  line, joined with `├ ┬ ┼`; `gap` is ignored. Lay panes out edge to edge. A
+  `border = false` pane may cover a neighbour's line.
+- `border_color`, `label_color` (top level or per pane): `#rrggbb`,
+  `black` or `terminal`. Labels are the hostname, `user:` / `pass:` and the
+  usage meter's text. Off truecolor they snap to the nearest palette entry.
+  On a shared border line, the pane drawn last wins.
 - `fit` (gif panes): `contain` shows the whole clip with blank bars,
   `cover` fills the pane and crops the edges, `stretch` fills it and loses the
   aspect. Try one with `./gif-prerender.sh <name> --fit cover`.
@@ -62,6 +70,19 @@ fit = "cover"        # gif only, optional: contain (default) | cover | stretch
     swirl into it.
   - `warp`: a 3D starfield that cruises, then eases into warp (long radial
     streaks) and back every 10-20 s; keys give it a kick.
+  - `smoke`: rainbow dye swirling in a fluid simulation, stirred by wandering
+    emitters. Keys: a puff; failed login: a red burst.
+  - `aquarium`: fish, weed and bubbles. Keys startle the fish; a failed
+    login scatters them.
+  - `clock`: large local time (24 hour) with the date; `seconds = true` adds seconds. `label_color` recolours it.
+  - `flag`: a rippling pride flag; `flag = "trans"` (default), `"progress"`,
+    `"pride"`, `"bi"`, `"pan"`, `"nonbinary"` or `"lesbian"`. Keys: a gust.
+  - `fox`: a sleeping fox. Keys wake it; a failed login makes it grumpy.
+  - `usage`: scrolling load graphs, stacked in the order given by
+    `meter = "cpu,gpu"` (the default). Choose from `cpu`, `gpu`, `mem`, `swap`
+    and `net`. `net` is bytes a second in and out of physical interfaces,
+    scaled to its recent peak. `gpu` needs the driver's `gpu_busy_percent`
+    (amdgpu); it and `swap` show `--` when there is nothing to read.
   - `rainstorm`, `thunderstorm` and `warp` default to braille glyphs (thin
     streaks); the rest to blocks. `glyphs = ...` overrides.
 - `pulse` (any pane): `true` adds a keypress pulse: a ring spreads from the
@@ -136,7 +157,8 @@ treat x and y alike.
 Rules:
 
 - **No secrets.** `Poke` says *that* a key was pressed, never which.
-- **No I/O, no threads, no `unwrap` on fallible things** in animations.
+- **No I/O, no threads, no `unwrap` on fallible things** in animations. The
+  exception is `usage`, which reads a few small kernel files twice a second.
 - **Clamp `dt`** (e.g. to 0.1 s) so a stalled frame doesn't fast-forward.
 - Keep `tune` constants at the top with comments, like `life` and `plasma`.
 

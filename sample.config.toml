@@ -20,6 +20,9 @@ hide_sessions = ["lightdm-xsession"]
 # its argument as the client when it's an absolute path, hence /usr/bin/env.
 x_wrapper = "startx /usr/bin/env"
 
+# A built-in "Shell" entry: your login shell on the console, no desktop.
+console_shell = true
+
 # auto (from TERM/COLORTERM), truecolor, 256, or console (16 colours, blocks).
 profile = "auto"
 
@@ -34,6 +37,16 @@ cache_dir = "/var/cache/jojessgreet"
 # meet edge to edge in the layout below get exactly this many cells between
 # their borders, on any screen size.
 gap = 1
+
+# true: neighbouring panes share a single border line (`gap` is then ignored).
+# Panes with border = false may cover a neighbour's line.
+shared_borders = false
+
+# Colours for pane outlines and text labels (hostname, user:/pass:, the usage
+# meter's): "#rrggbb", black or terminal. Any [[pane]] may override them.
+# Unset: dark grey outlines, the default label colours.
+# border_color = "#f5a9b8"
+# label_color = "#5bcefa"
 
 # Background behind and between the panes: terminal (the terminal's own,
 # e.g. alacritty's grey), black, or "#rrggbb". Panes can override it with
@@ -70,13 +83,19 @@ hide_pointer = true
 # covers earlier ones; the login pane always goes on top. See
 # sample.stack.toml for a full-screen background with panes floating over it.
 # anim:   life | plasma | fire | matrix | bonsai | bonsai-sakura | rainstorm |
-#         thunderstorm | fog | warp | gif | login
+#         thunderstorm | fog | warp | smoke | usage |
+#         aquarium | clock | flag | fox | gif | login
 #         exactly ONE pane must be login: the login box goes there (grown to
 #         at least 30 x 5 cells if smaller; install.sh refuses a config
 #         without exactly one)
 # file:   for gif only: a clip name, read from <cache_dir>/clips/<name>.jgclip
 #         (install.sh makes these from ./gif/<name>.gif and
 #         /etc/jojessgreet/clips/<name>.gif), or an absolute .jgclip path
+# meter:  for usage only (optional): graphs to stack, comma separated, from
+#         cpu, gpu, mem, swap, net. Default "cpu,gpu".
+# flag:   for flag only (optional): trans (default), progress, pride, bi, pan,
+#         nonbinary or lesbian.
+# seconds: for clock only (optional): true shows seconds. Default false.
 # fit:    for gif only, how the clip fills its pane (optional):
 #         contain  whole clip, aspect kept, blank bars (default)
 #         cover    fills the pane, aspect kept, edges cropped

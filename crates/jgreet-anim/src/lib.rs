@@ -5,18 +5,24 @@
 //! Animations are decoration: they never see keystroke contents, only that a
 //! key was pressed ([`Poke`]).
 
+pub mod aquarium;
 pub mod bonsai;
 pub mod clip;
+pub mod clock;
 pub mod effect;
 pub mod fire;
+pub mod flag;
 pub mod fog;
+pub mod fox;
 pub mod life;
 pub mod matrix;
 pub mod plasma;
 pub mod rainstorm;
 pub mod rng;
 pub mod sakura;
+pub mod smoke;
 pub mod thunderstorm;
+pub mod usage;
 pub mod warp;
 
 use jgreet_render::{GlyphSet, Pixels, Renderer, Rgb};
@@ -24,17 +30,23 @@ use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
 use ratatui_core::style::Color;
 
+pub use aquarium::Aquarium;
 pub use bonsai::Bonsai;
 pub use clip::{Clip, ClipPlayer, Fit};
+pub use clock::Clock;
 pub use fire::Fire;
+pub use flag::{Design, Flag};
 pub use fog::Fog;
+pub use fox::Fox;
 pub use life::Life;
 pub use matrix::Matrix;
 pub use plasma::Plasma;
 pub use rainstorm::Rainstorm;
 pub use rng::Rng;
 pub use sakura::BonsaiSakura;
+pub use smoke::Smoke;
 pub use thunderstorm::Thunderstorm;
+pub use usage::{Meter, Usage};
 pub use warp::Warp;
 
 /// Something happened that an animation may react to. Carries no data: an
@@ -59,6 +71,8 @@ pub trait Animation: Send {
     fn own_pulse(&mut self, _on: bool) -> bool {
         false
     }
+    /// For animations that write text: the configured label colour.
+    fn set_label_color(&mut self, _colour: Rgb) {}
     /// Draw into a canvas already cleared to black (black = background).
     fn draw(&self, px: &mut Pixels);
     /// Preferred glyphs; the renderer's profile may narrow them.
@@ -90,6 +104,12 @@ pub fn by_name(name: &str, rng: &mut Rng, glyphs: Option<GlyphSet>) -> Option<Bo
         )),
         "fog" => Box::new(Fog::new(rng.fork(), glyphs.unwrap_or(GlyphSet::Blocks))),
         "warp" => Box::new(Warp::new(rng.fork(), glyphs.unwrap_or(GlyphSet::Braille))),
+        "smoke" => Box::new(Smoke::new(rng.fork())),
+        "usage" => Box::new(Usage::default()),
+        "aquarium" => Box::new(Aquarium::new(rng.fork())),
+        "clock" => Box::new(Clock::new()),
+        "flag" => Box::new(Flag::new(Design::default())),
+        "fox" => Box::new(Fox::new()),
         _ => return None,
     })
 }
@@ -118,6 +138,12 @@ impl Pane {
     /// `Color::Reset` (the default) for the terminal's own background.
     pub fn with_background(mut self, background: Color) -> Self {
         self.background = background;
+        self
+    }
+
+    /// Colour for any text the animation writes.
+    pub fn with_label_color(mut self, colour: Rgb) -> Self {
+        self.anim.set_label_color(colour);
         self
     }
 
@@ -174,7 +200,7 @@ mod tests {
     use jgreet_render::Profile;
 
     /// Every name `by_name` knows.
-    const ALL: [&str; 10] = [
+    const ALL: [&str; 16] = [
         "life",
         "fire",
         "bonsai",
@@ -185,6 +211,12 @@ mod tests {
         "thunderstorm",
         "fog",
         "warp",
+        "smoke",
+        "usage",
+        "aquarium",
+        "clock",
+        "flag",
+        "fox",
     ];
 
     #[test]

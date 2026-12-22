@@ -316,7 +316,8 @@ Keep your current command line commented out next to it, so you can switch
 back from a TTY if the greeter doesn't come up. Then: sudo systemctl restart greetd
 
 Coming from LightDM/GDM/SDDM? Make greetd the display manager with
-  sudo dpkg-reconfigure greetd      (choose "greetd"), then reboot.
+  sudo systemctl disable sddm       (or lightdm, gdm3)
+  sudo systemctl enable greetd, then reboot.
 See "Switching to greetd" in README.md for going back and recovery.
 EOF
 if [ -r "$GREETD_CONF" ]; then

@@ -4,6 +4,7 @@
 # throwaway config whose cache lives in /tmp. Environment knobs:
 #   JGREET_VT       VT to use for openvt-based tests (each script has a default)
 #   JGREET_PROFILE  override the colour profile: auto | truecolor | 256 | console
+#                   (unset: whatever the config says)
 #   JGREET_NOBUILD  set to skip `cargo build --release`
 #   JGREET_CLIP_MAX clip size for ./gif renders (default 240)
 #   JGREET_SAMPLE   config to base the test on (default sample.config.toml)
@@ -55,7 +56,7 @@ make_config() {
     [ -f "$src" ] || src="$ROOT/$src"   # relative to here, else to the repo
     [ -f "$src" ] || die "no such config: ${JGREET_SAMPLE:-sample.config.toml}"
     sed -e "s|^cache_dir = .*|cache_dir = \"/tmp/jgreet-cache-$1\"|" \
-        -e "s|^profile = .*|profile = \"${JGREET_PROFILE:-auto}\"|" \
+        ${JGREET_PROFILE:+-e "s|^profile = .*|profile = \"$JGREET_PROFILE\"|"} \
         "$src" > "$cfg"
     render_clips "/tmp/jgreet-cache-$1/clips"
     echo "$cfg"

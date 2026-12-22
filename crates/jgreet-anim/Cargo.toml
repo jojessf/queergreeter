@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 jgreet-render.workspace = true
 ratatui-core.workspace = true
+# Only for localtime_r (the clock pane).
+libc = "0.2"
 
 [dev-dependencies]
 ratatui.workspace = true

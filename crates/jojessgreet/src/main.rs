@@ -75,6 +75,9 @@ fn main() -> ExitCode {
         return print_xrandr_plan(&cfg, &warnings);
     }
     let mut list = sessions::discover(&sessions::data_dirs());
+    if cfg.console_shell {
+        sessions::add_console_shell(&mut list);
+    }
     list.retain(|s| !cfg.hide_sessions.contains(&s.id));
     if check {
         return print_check(&cfg, &warnings, &list);

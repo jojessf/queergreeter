@@ -18,6 +18,7 @@
 default_session = "i3"
 hide_sessions = ["lightdm-xsession"]
 x_wrapper = "startx /usr/bin/env"
+console_shell = true
 profile = "auto"
 fps = 30
 cache_dir = "/var/cache/jojessgreet"

@@ -149,6 +149,24 @@ impl Renderer {
         }
     }
 
+    /// `c` as a text or line colour for this profile: exact in truecolor,
+    /// else the nearest palette entry (16 on the console).
+    pub fn foreground(&self, c: Rgb) -> Color {
+        if c.is_black() {
+            return self.black();
+        }
+        let lab = Oklab::from_rgb(c);
+        match self.profile {
+            Profile::Truecolor => Color::Rgb(c.r, c.g, c.b),
+            Profile::Indexed256 => {
+                indexed_color(self.pal256.nearest(lab)).unwrap_or_else(|| self.black())
+            }
+            Profile::Console16 => {
+                console_color(self.fg16.nearest(lab)).unwrap_or_else(|| self.black())
+            }
+        }
+    }
+
     /// An explicit black, for the rare cell with no inverse glyph.
     fn black(&self) -> Color {
         match self.profile {
