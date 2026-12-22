@@ -63,8 +63,12 @@ XWayland): see **[docs/PACKAGES.md](docs/PACKAGES.md)**, or run
 - **Colour profiles:** 24-bit (alacritty), 256, and the Linux console
   (16 colours, block glyphs only), detected from `TERM`/`COLORTERM`.
 - **Sessions:** X11 and Wayland `.desktop` files from the XDG data dirs,
-  sorted, X sessions wrapped in `startx /usr/bin/env`, default `i3`, last
-  user and last session per user remembered.
+  sorted, X sessions started as `startx jojessgreet-session <Exec>` (which
+  hands DISPLAY/XAUTHORITY/XDG_* to systemd --user and D-Bus, so portals and
+  GTK apps don't stall), `XDG_CURRENT_DESKTOP` from `DesktopNames`, default
+  `i3`, last user and last session per user remembered. Wayland sessions:
+  their compositor should run `dbus-update-activation-environment --systemd
+  WAYLAND_DISPLAY XDG_CURRENT_DESKTOP` itself (e.g. in its config).
 - **Logins:** multi-step PAM (info/error messages acknowledged), passwords
   wiped from memory after sending and never logged, greetd on its own thread
   so animations never freeze.
@@ -213,7 +217,7 @@ jgreet-prerender --preview some.gif     # how a GIF pane will look
 ```toml
 default_session = "i3"
 hide_sessions = ["lightdm-xsession"]
-x_wrapper = "startx /usr/bin/env"
+x_wrapper = "startx /opt/jojessgreet/bin/jojessgreet-session"
 profile = "auto"          # auto | truecolor | 256 | console
 fps = 30                  # 0 = animations off
 cache_dir = "/var/cache/jojessgreet"

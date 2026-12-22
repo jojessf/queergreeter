@@ -1,0 +1,176 @@
+# jojessgreet sample config. Install as /etc/jojessgreet/config.toml.
+# Every key is optional; these are the defaults. A broken file falls back to
+# defaults (with a warning on screen) instead of locking you out.
+#
+# Per-host overrides: install.sh (unless --keep-config) deploys this
+# file with hosts/<hostname>.toml (next to this file in the repo; hostname =
+# `uname -n` up to the first dot, or JGREET_HOST) laid over it. Put only what
+# differs per machine there; see hosts/README.md. Preview the result with
+#   jojessgreet --merge sample.config.toml hosts/<hostname>.toml
+
+# Session preselected for users with nothing remembered: the .desktop file
+# stem from /usr/share/xsessions or /usr/share/wayland-sessions, or its Name.
+default_session = "i3"
+
+# Session ids (.desktop file stems) to leave out of the menu. LightDM's
+# "Default Xsession" stub only works under LightDM.
+hide_sessions = ["lightdm-xsession"]
+
+# Prefix for X sessions. greetd doesn't start X itself, and startx only treats
+# its argument as the client when it's an absolute path. jojessgreet-session
+# imports DISPLAY, XAUTHORITY and XDG_* into systemd --user and D-Bus, then
+# runs the session; without that, GTK apps stall on xdg-desktop-portal
+# timeouts. "startx /usr/bin/env" is the bare alternative (no import).
+x_wrapper = "startx /opt/jojessgreet/bin/jojessgreet-session"
+
+# auto (from TERM/COLORTERM), truecolor, 256, or console (16 colours, blocks).
+profile = "auto"
+
+# Animation frame rate, at most 60; 0 turns animations off.
+fps = 30
+
+# Remembered last user, and last session per user. Must be writable by the
+# greeter user (_greetd).
+cache_dir = "/var/cache/jojessgreet"
+
+# Empty cells between panes and around the screen edge (0 to 10). Panes that
+# meet edge to edge in the layout below get exactly this many cells between
+# their borders, on any screen size.
+gap = 1
+
+# Background behind and between the panes: terminal (the terminal's own,
+# e.g. alacritty's grey), black, or "#rrggbb". Panes can override it with
+# their own `background` (see below).
+background = "terminal"
+
+# Monitors, for the X11 launch path (contrib/x11-session.sh).
+[display]
+# Main display, by xrandr name; check with `xrandr --query`. Intel names
+# match the kernel's (eDP-1, DP-2, HDMI-1); amdgpu counts from 0, so its
+# DisplayPort-2 is the kernel's DP-3. eDP-1 = a laptop's own panel.
+# Set per machine in hosts/<hostname>.toml (e.g. hosts/yori.toml: eDP-1,
+# hosts/niwaishi.toml: DisplayPort-2).
+primary = "eDP-1"
+# Same picture on every connected display. false = only the primary display.
+# X11 path only: cage (Wayland / XWayland) can't mirror and always shows one
+# monitor (JGREET_OUTPUT, kernel name, default DP-3).
+mirror = true
+# One picture stretched across all usable displays, side by side (primary
+# leftmost). Wins over mirror when both are true. X11 path only (cage: set
+# JGREET_SPAN=1 instead).
+span = false
+# Wanted mode. Displays that lack it are turned off if at least one has it;
+# if none has it, every display uses its own preferred mode.
+mode = "1920x1080"
+# Hide the mouse pointer. X11 path: the X server runs with -nocursor (no
+# pointer at all). cage (Wayland / XWayland) can't do that; there alacritty
+# hides it once you start typing.
+hide_pointer = true
+
+# Panes: rectangles in PERCENT of the screen (x, y = top-left corner; w, h =
+# size), so a layout fits any resolution and font. Panes may overlap and
+# stack: they're drawn in file order and each is opaque, so a later pane
+# covers earlier ones; the login pane always goes on top. See
+# sample.stack.toml for a full-screen background with panes floating over it.
+# anim:   life | plasma | fire | matrix | bonsai | bonsai-sakura | rainstorm |
+#         thunderstorm | fog | warp | gif | login
+#         exactly ONE pane must be login: the login box goes there (grown to
+#         at least 30 x 5 cells if smaller; install.sh refuses a config
+#         without exactly one)
+# file:   for gif only: a clip name, read from <cache_dir>/clips/<name>.jgclip
+#         (install.sh makes these from ./gif/<name>.gif and
+#         /etc/jojessgreet/clips/<name>.gif), or an absolute .jgclip path
+# fit:    for gif only, how the clip fills its pane (optional):
+#         contain  whole clip, aspect kept, blank bars (default)
+#         cover    fills the pane, aspect kept, edges cropped
+#         stretch  fills the pane, aspect not kept
+# glyphs: console | blocks | braille | all  (optional; all is the prettiest
+#         and ~17x the work of blocks, so keep it for small panes)
+# border: true | false  (optional, default true: a thin box around the pane;
+#         the login box always has one)
+# background: terminal | black | "#rrggbb"  (optional; any pane, login
+#         included): what the pane's black pixels and blank cells show.
+#         Unset = the screen's `background` above.
+# pulse:  true | false  (optional; any pane, gif included): on a keypress or
+#         failed login a ring spreads from the pane's centre (faintly over
+#         blank background) and the picture flashes brighter, fading in under
+#         two seconds. Unset = the animation's default: plasma pulses by
+#         itself (false turns that off), nothing else does.
+#
+# Layout: a 3 x 3 grid of tiles that meet edge to edge; `gap` (above) puts
+# the space between them, in cells:
+#   x/y = 0, 33, 67   w/h = 33, 34, 33   (33+34+33 = 100)
+
+# --- top row ---
+[[pane]]
+anim = "life"
+x = 0
+y = 0
+w = 33
+h = 33
+
+[[pane]]
+anim = "bonsai"
+x = 33
+y = 0
+w = 34
+h = 33
+
+[[pane]]
+anim = "plasma"
+x = 67
+y = 0
+w = 33
+h = 33
+
+# --- middle row ---
+[[pane]]
+anim = "gif"
+file = "ariacorpse"
+fit = "stretch"
+pulse = true
+x = 0
+y = 33
+w = 33
+h = 34
+
+[[pane]]
+anim = "login"
+x = 33
+y = 33
+w = 34
+h = 34
+
+[[pane]]
+anim = "gif"
+file = "ariatypes"
+fit = "stretch"
+pulse = true
+x = 67
+y = 33
+w = 33
+h = 34
+
+# --- bottom row ---
+[[pane]]
+anim = "plasma"
+x = 0
+y = 67
+w = 33
+h = 33
+
+[[pane]]
+anim = "gif"
+file = "jojessaria"
+fit = "stretch"
+x = 33
+y = 67
+w = 34
+h = 33
+
+[[pane]]
+anim = "life"
+x = 67
+y = 67
+w = 33
+h = 33

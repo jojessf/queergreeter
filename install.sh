@@ -223,7 +223,8 @@ fi
 # --- install ----------------------------------------------------------------
 say "installing to $PREFIX"
 as_root install -d -m 755 "$PREFIX" "$PREFIX/bin" "$PREFIX/share" "$PREFIX/share/doc"
-as_root install -m 755 "$BIN" "$PRERENDER" "$ROOT/contrib/jojessgreet-x11" "$ROOT/contrib/jojessgreet-cage" "$PREFIX/bin/"
+as_root install -m 755 "$BIN" "$PRERENDER" "$ROOT/contrib/jojessgreet-x11" "$ROOT/contrib/jojessgreet-cage" \
+    "$ROOT/contrib/jojessgreet-session" "$PREFIX/bin/"
 as_root install -m 755 "$ROOT/contrib/x11-session.sh" "$ROOT/contrib/cage-session.sh" "$PREFIX/share/"
 as_root install -m 644 "$ROOT/contrib/i3-greeter.conf" "$ROOT/contrib/alacritty.toml" \
     "$ROOT"/sample*.toml "$PREFIX/share/"
@@ -248,6 +249,12 @@ if [ -n "$update_config" ]; then
     fi
 elif [ -e "$ETC/config.toml" ]; then
     say "keeping your $ETC/config.toml (--keep-config)"
+    if ! grep -q '^[[:space:]]*x_wrapper[[:space:]]*=.*jojessgreet-session' "$ETC/config.toml"; then
+        say "note: its x_wrapper doesn't use $PREFIX/bin/jojessgreet-session, so X"
+        echo "  sessions won't get DISPLAY etc. in systemd --user / D-Bus (slow GTK" >&2
+        echo "  apps, failed xdg-desktop-portal-gtk). Fix: in $ETC/config.toml set" >&2
+        echo "    x_wrapper = \"startx $PREFIX/bin/jojessgreet-session\"" >&2
+    fi
 else
     say "no $ETC/config.toml: built-in defaults apply. Start one with:"
     echo "  sudo install -m 644 $PREFIX/share/sample.config.toml $ETC/config.toml" >&2

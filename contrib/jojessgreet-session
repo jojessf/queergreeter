@@ -1,0 +1,30 @@
+#!/bin/sh
+# X session wrapper, run by startx as the session's client (the default
+# x_wrapper is "startx /opt/jojessgreet/bin/jojessgreet-session"):
+#   jojessgreet-session <session Exec...>
+#
+# startx with a client skips ~/.xinitrc and /etc/X11/Xsession, which normally
+# hand the X environment to the systemd user manager and D-Bus activation.
+# Without that, services they start (xdg-desktop-portal-gtk, ...) can't open
+# the display and GTK apps stall on portal timeouts. So: import the session's
+# variables, then become the session. Never blocks a login: if the import is
+# missing or fails, the session starts anyway.
+
+[ $# -gt 0 ] || { echo "usage: ${0##*/} COMMAND [ARGS...]" >&2; exit 2; }
+
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    # Only the variables that are actually set (greetd passes XDG_SESSION_*
+    # and XDG_CURRENT_DESKTOP; startx sets DISPLAY and XAUTHORITY).
+    vars=
+    for v in DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP; do
+        eval "[ -n \"\${$v:-}\" ]" && vars="$vars $v"
+    done
+    if [ -n "$vars" ]; then
+        t=; command -v timeout >/dev/null 2>&1 && t="timeout 10"
+        # shellcheck disable=SC2086 # word lists on purpose
+        $t dbus-update-activation-environment --systemd $vars >/dev/null 2>&1 ||
+            echo "${0##*/}: couldn't import$vars into systemd/D-Bus; continuing" >&2
+    fi
+fi
+
+exec "$@"

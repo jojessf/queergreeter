@@ -1,9 +1,10 @@
 //! Session discovery: `.desktop` files from `wayland-sessions/` and
 //! `xsessions/` under every XDG data dir, turned into greetd commands.
 //!
-//! X sessions are wrapped (default `startx /usr/bin/env`): greetd doesn't
-//! start an X server itself, and `startx` only treats its argument as the
-//! client when it is an absolute path, hence `/usr/bin/env`.
+//! X sessions are wrapped (default `startx /opt/jojessgreet/bin/jojessgreet-session`):
+//! greetd doesn't start an X server itself, and `startx` only treats its
+//! argument as the client when it is an absolute path. The wrapper imports
+//! the X environment into systemd/D-Bus, then runs the session's `Exec`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,8 @@ pub struct Session {
     pub exec: Vec<String>,
     pub kind: Kind,
     pub path: PathBuf,
+    /// `DesktopNames` as `XDG_CURRENT_DESKTOP` wants it (`a:b`), if given.
+    pub desktop: Option<String>,
 }
 
 impl Session {
@@ -41,6 +44,18 @@ impl Session {
             Kind::Wayland => self.exec.clone(),
             Kind::X11 => x_wrapper.iter().chain(&self.exec).cloned().collect(),
         }
+    }
+
+    /// Environment for greetd's StartSession.
+    pub fn env(&self) -> Vec<String> {
+        let mut env = vec![
+            format!("XDG_SESSION_TYPE={}", self.kind.label()),
+            format!("XDG_SESSION_DESKTOP={}", self.id),
+        ];
+        if let Some(d) = &self.desktop {
+            env.push(format!("XDG_CURRENT_DESKTOP={d}"));
+        }
+        env
     }
 
     /// Menu label, e.g. `i3 · x11`.
@@ -111,6 +126,7 @@ pub fn discover(dirs: &[PathBuf]) -> Vec<Session> {
 fn parse(text: &str, id: String, kind: Kind, path: &Path) -> Option<Session> {
     let mut in_entry = false;
     let (mut name, mut exec, mut try_exec) = (None, None, None);
+    let mut desktop = None;
     let mut hidden = false;
     for line in text.lines() {
         let line = line.trim();
@@ -132,6 +148,7 @@ fn parse(text: &str, id: String, kind: Kind, path: &Path) -> Option<Session> {
             "Name" => name = Some(value),
             "Exec" => exec = Some(value),
             "TryExec" => try_exec = Some(value),
+            "DesktopNames" => desktop = desktop_names(&value),
             "Hidden" | "NoDisplay" => hidden |= value == "true",
             _ => {}
         }
@@ -149,7 +166,24 @@ fn parse(text: &str, id: String, kind: Kind, path: &Path) -> Option<Session> {
         exec,
         kind,
         path: path.to_path_buf(),
+        desktop,
     })
+}
+
+/// `DesktopNames=a;b;` -> `a:b`. Names are letters, digits, `-`, `_`, `.`;
+/// anything else drops the whole value (it ends up in an environment).
+fn desktop_names(value: &str) -> Option<String> {
+    let names: Vec<&str> = value
+        .split(';')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .collect();
+    let ok = |n: &&str| {
+        n.len() <= 64
+            && n.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    (!names.is_empty() && names.iter().all(ok)).then(|| names.join(":"))
 }
 
 fn on_path(prog: &str) -> bool {
@@ -253,6 +287,42 @@ mod tests {
         assert_eq!(split_exec("  a   b ").unwrap(), ["a", "b"]);
         assert_eq!(split_exec(r#"a """#).unwrap(), ["a", ""]);
         assert!(split_exec(r#"a "b"#).is_none());
+    }
+
+    #[test]
+    fn desktop_names_become_xdg_current_desktop() {
+        assert_eq!(desktop_names("i3"), Some("i3".into()));
+        assert_eq!(desktop_names("GNOME;Unity; "), Some("GNOME:Unity".into()));
+        assert_eq!(desktop_names(";;"), None);
+        assert_eq!(desktop_names("ok;bad name"), None);
+        assert_eq!(desktop_names("x$(boom)"), None);
+        let p = Path::new("/x/i3.desktop");
+        let s = parse(
+            "[Desktop Entry]\nName=i3\nExec=i3\nDesktopNames=i3\n",
+            "i3".into(),
+            Kind::X11,
+            p,
+        )
+        .unwrap();
+        assert_eq!(
+            s.env(),
+            [
+                "XDG_SESSION_TYPE=x11",
+                "XDG_SESSION_DESKTOP=i3",
+                "XDG_CURRENT_DESKTOP=i3"
+            ]
+        );
+        let s = parse(
+            "[Desktop Entry]\nName=Foo\nExec=foo\n",
+            "foo".into(),
+            Kind::Wayland,
+            p,
+        )
+        .unwrap();
+        assert_eq!(
+            s.env(),
+            ["XDG_SESSION_TYPE=wayland", "XDG_SESSION_DESKTOP=foo"]
+        );
     }
 
     #[test]

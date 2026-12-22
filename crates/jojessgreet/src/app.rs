@@ -332,10 +332,7 @@ impl App {
                 self.remember.save(&self.user, &session.id);
                 let wrapper = self.cfg.x_wrapper_args().unwrap_or_default();
                 let cmd = session.command(&wrapper);
-                let env = vec![
-                    format!("XDG_SESSION_TYPE={}", session.kind.label()),
-                    format!("XDG_SESSION_DESKTOP={}", session.id),
-                ];
+                let env = session.env();
                 self.stage = Stage::Starting;
                 self.prompt = Some((format!("starting {}…", session.name), false));
                 self.send(ToGreetd::Start { cmd, env });

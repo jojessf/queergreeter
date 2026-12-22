@@ -159,7 +159,7 @@ impl Default for Config {
             default_session: "i3".into(),
             // LightDM's stub: `Exec=default` only means something to LightDM.
             hide_sessions: vec!["lightdm-xsession".into()],
-            x_wrapper: "startx /usr/bin/env".into(),
+            x_wrapper: "startx /opt/jojessgreet/bin/jojessgreet-session".into(),
             profile: "auto".into(),
             fps: 30,
             cache_dir: "/var/cache/jojessgreet".into(),
@@ -532,7 +532,7 @@ mod tests {
             "#,
         );
         assert_eq!(w.len(), 3, "{w:?}");
-        assert_eq!(cfg.x_wrapper, "startx /usr/bin/env");
+        assert_eq!(cfg.x_wrapper, Config::default().x_wrapper);
         assert_eq!(cfg.profile, "auto");
         assert_eq!(cfg.fps, 60);
         assert_eq!(cfg.panes.len(), 2);
