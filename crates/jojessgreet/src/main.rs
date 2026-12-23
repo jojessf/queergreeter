@@ -205,12 +205,11 @@ fn print_check(cfg: &config::Config, warnings: &[String], list: &[sessions::Sess
     }
     println!("profile: {:?} ({})", cfg.profile(), cfg.profile);
     println!("panes: {}", cfg.panes.len());
-    let wrapper = cfg.x_wrapper_args().unwrap_or_default();
     let selected = sessions::pick(list, None, &cfg.default_session);
     println!("sessions ({}):", list.len());
     for (i, s) in list.iter().enumerate() {
         let mark = if i == selected { '*' } else { ' ' };
-        println!("{mark} {:<28} {:?}", s.label(), s.command(&wrapper));
+        println!("{mark} {:<28} {:?}", s.label(), cfg.session_command(s));
     }
     if list.is_empty() {
         println!("  (none found: check XDG_DATA_DIRS)");

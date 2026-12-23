@@ -330,8 +330,7 @@ impl App {
                 };
                 self.poke(Poke::AuthOk);
                 self.remember.save(&self.user, &session.id);
-                let wrapper = self.cfg.x_wrapper_args().unwrap_or_default();
-                let cmd = session.command(&wrapper);
+                let cmd = self.cfg.session_command(&session);
                 let env = session.env();
                 self.stage = Stage::Starting;
                 self.prompt = Some((format!("starting {}…", session.name), false));
@@ -339,8 +338,7 @@ impl App {
             }
             FromGreetd::Started => {
                 let session = &self.sessions[self.selected];
-                let wrapper = self.cfg.x_wrapper_args().unwrap_or_default();
-                return Some(Outcome::Started(session.command(&wrapper)));
+                return Some(Outcome::Started(self.cfg.session_command(session)));
             }
             FromGreetd::Failed(t) => {
                 self.message(t, Color::Red);

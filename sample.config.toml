@@ -18,6 +18,11 @@
 default_session = "i3"
 hide_sessions = ["lightdm-xsession"]
 x_wrapper = "startx /opt/jojessgreet/bin/jojessgreet-session"
+
+# Prefix for Wayland sessions. With --wayland, jojessgreet-session waits for
+# the compositor's socket and imports WAYLAND_DISPLAY (and XDG_*) the same
+# way. "" runs the session's Exec as is.
+wayland_wrapper = "/opt/jojessgreet/bin/jojessgreet-session --wayland"
 profile = "auto"
 fps = 30
 cache_dir = "/var/cache/jojessgreet"

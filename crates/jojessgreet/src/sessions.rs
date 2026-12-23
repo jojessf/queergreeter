@@ -38,12 +38,14 @@ pub struct Session {
 }
 
 impl Session {
-    /// The command greetd should run.
-    pub fn command(&self, x_wrapper: &[String]) -> Vec<String> {
-        match self.kind {
-            Kind::Wayland => self.exec.clone(),
-            Kind::X11 => x_wrapper.iter().chain(&self.exec).cloned().collect(),
-        }
+    /// The command greetd should run: the session's `Exec` behind the
+    /// wrapper for its kind (an empty wrapper runs `Exec` as is).
+    pub fn command(&self, x_wrapper: &[String], wayland_wrapper: &[String]) -> Vec<String> {
+        let wrapper = match self.kind {
+            Kind::Wayland => wayland_wrapper,
+            Kind::X11 => x_wrapper,
+        };
+        wrapper.iter().chain(&self.exec).cloned().collect()
     }
 
     /// Environment for greetd's StartSession.
@@ -371,8 +373,13 @@ mod tests {
         assert_eq!(names, ["i3", "i3 (X11)", "Sway", "Xfce Session"]);
 
         let wrapper: Vec<String> = vec!["startx".into(), "/usr/bin/env".into()];
-        assert_eq!(s[0].command(&wrapper), ["startx", "/usr/bin/env", "i3"]);
-        assert_eq!(s[2].command(&wrapper), ["sway"]);
+        assert_eq!(
+            s[0].command(&wrapper, &[]),
+            ["startx", "/usr/bin/env", "i3"]
+        );
+        assert_eq!(s[2].command(&wrapper, &[]), ["sway"]);
+        let wl: Vec<String> = vec!["/w".into(), "--wayland".into()];
+        assert_eq!(s[2].command(&wrapper, &wl), ["/w", "--wayland", "sway"]);
         assert_eq!(s[0].label(), "i3 · x11");
 
         assert_eq!(pick(&s, None, "i3"), 0);

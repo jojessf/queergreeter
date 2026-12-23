@@ -66,9 +66,9 @@ XWayland): see **[docs/PACKAGES.md](docs/PACKAGES.md)**, or run
   sorted, X sessions started as `startx jojessgreet-session <Exec>` (which
   hands DISPLAY/XAUTHORITY/XDG_* to systemd --user and D-Bus, so portals and
   GTK apps don't stall), `XDG_CURRENT_DESKTOP` from `DesktopNames`, default
-  `i3`, last user and last session per user remembered. Wayland sessions:
-  their compositor should run `dbus-update-activation-environment --systemd
-  WAYLAND_DISPLAY XDG_CURRENT_DESKTOP` itself (e.g. in its config).
+  `i3`, last user and last session per user remembered. Wayland sessions run
+  as `jojessgreet-session --wayland <Exec>`, which imports `WAYLAND_DISPLAY`
+  once the compositor's socket appears.
 - **Logins:** multi-step PAM (info/error messages acknowledged), passwords
   wiped from memory after sending and never logged, greetd on its own thread
   so animations never freeze.
@@ -218,6 +218,7 @@ jgreet-prerender --preview some.gif     # how a GIF pane will look
 default_session = "i3"
 hide_sessions = ["lightdm-xsession"]
 x_wrapper = "startx /opt/jojessgreet/bin/jojessgreet-session"
+wayland_wrapper = "/opt/jojessgreet/bin/jojessgreet-session --wayland"   # "" = none
 profile = "auto"          # auto | truecolor | 256 | console
 fps = 30                  # 0 = animations off
 cache_dir = "/var/cache/jojessgreet"

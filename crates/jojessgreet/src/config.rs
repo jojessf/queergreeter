@@ -19,6 +19,8 @@ pub struct Config {
     pub hide_sessions: Vec<String>,
     /// Prefix for X sessions; must start the client by absolute path.
     pub x_wrapper: String,
+    /// Prefix for Wayland sessions; empty = run their `Exec` as is.
+    pub wayland_wrapper: String,
     /// `auto`, `truecolor`, `256` or `console`.
     pub profile: String,
     /// Animation frame rate; 0 turns animations off.
@@ -160,6 +162,7 @@ impl Default for Config {
             // LightDM's stub: `Exec=default` only means something to LightDM.
             hide_sessions: vec!["lightdm-xsession".into()],
             x_wrapper: "startx /opt/jojessgreet/bin/jojessgreet-session".into(),
+            wayland_wrapper: "/opt/jojessgreet/bin/jojessgreet-session --wayland".into(),
             profile: "auto".into(),
             fps: 30,
             cache_dir: "/var/cache/jojessgreet".into(),
@@ -216,6 +219,13 @@ impl Config {
         if cfg.x_wrapper_args().is_none_or(|a| a.is_empty()) {
             warnings.push(format!("bad x_wrapper {:?}; using default", cfg.x_wrapper));
             cfg.x_wrapper = Config::default().x_wrapper;
+        }
+        if split_exec(&cfg.wayland_wrapper).is_none() {
+            warnings.push(format!(
+                "bad wayland_wrapper {:?}; using default",
+                cfg.wayland_wrapper
+            ));
+            cfg.wayland_wrapper = Config::default().wayland_wrapper;
         }
         if jgreet_render::Profile::from_name(&cfg.profile).is_none() && cfg.profile != "auto" {
             warnings.push(format!("unknown profile {:?}; using auto", cfg.profile));
@@ -314,6 +324,14 @@ impl Config {
         split_exec(&self.x_wrapper)
     }
 
+    /// The command greetd should run for `s`, behind the configured wrapper.
+    pub fn session_command(&self, s: &crate::sessions::Session) -> Vec<String> {
+        s.command(
+            &self.x_wrapper_args().unwrap_or_default(),
+            &split_exec(&self.wayland_wrapper).unwrap_or_default(),
+        )
+    }
+
     pub fn profile(&self) -> jgreet_render::Profile {
         jgreet_render::Profile::from_name(&self.profile)
             .unwrap_or_else(jgreet_render::Profile::detect)
@@ -348,7 +366,7 @@ mod tests {
         let (cfg, warnings) = Config::parse(text);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(cfg.default_session, "i3");
-        assert_eq!(cfg.panes.len(), 9);
+        assert_eq!(cfg.panes.iter().filter(|p| p.is_login()).count(), 1);
     }
 
     #[test]
@@ -441,9 +459,11 @@ mod tests {
 
     #[test]
     fn sample_panes_match_built_in_defaults() {
-        // Same layout, except that the sample's gif panes are something else
-        // in the defaults (no clip names compiled in).
-        let (cfg, _) = Config::parse(include_str!("../../../sample.config.toml"));
+        // The built-in 3 x 3 grid is sample.ninegird.toml's layout, except
+        // that its gif panes are something else in the defaults (no clip
+        // names compiled in).
+        let (cfg, w) = Config::parse(include_str!("../../../sample.ninegird.toml"));
+        assert!(w.is_empty(), "{w:?}");
         let defaults = Config::default().panes;
         assert_eq!(cfg.panes.len(), defaults.len());
         for (s, d) in cfg.panes.iter().zip(&defaults) {

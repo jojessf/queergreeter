@@ -1,30 +1,89 @@
 #!/bin/sh
-# X session wrapper, run by startx as the session's client (the default
-# x_wrapper is "startx /opt/jojessgreet/bin/jojessgreet-session"):
-#   jojessgreet-session <session Exec...>
+# Session wrapper: hands the session's environment to the systemd user
+# manager and D-Bus activation, then becomes the session.
 #
-# startx with a client skips ~/.xinitrc and /etc/X11/Xsession, which normally
-# hand the X environment to the systemd user manager and D-Bus activation.
-# Without that, services they start (xdg-desktop-portal-gtk, ...) can't open
-# the display and GTK apps stall on portal timeouts. So: import the session's
-# variables, then become the session. Never blocks a login: if the import is
-# missing or fails, the session starts anyway.
+#   jojessgreet-session <Exec...>            X11: run by startx as its client
+#                                            (x_wrapper = "startx .../jojessgreet-session")
+#   jojessgreet-session --wayland <Exec...>  Wayland: run by greetd
+#                                            (wayland_wrapper = ".../jojessgreet-session --wayland")
+#
+# Why: startx with a client skips ~/.xinitrc and /etc/X11/Xsession, and
+# greetd starts Wayland compositors bare, so nothing tells systemd --user or
+# D-Bus where the display is. Services they start (xdg-desktop-portal-gtk,
+# ...) then can't open it, and GTK apps stall on portal timeouts.
+#
+# X11: DISPLAY and XAUTHORITY already exist (startx made them), so import,
+# then exec the session.
+# Wayland: WAYLAND_DISPLAY only exists once the compositor has made its
+# socket, so a small watcher waits (up to 30 s) for a new wayland-* socket in
+# $XDG_RUNTIME_DIR and imports it, while this process becomes the compositor.
+# The watcher gives up early if the compositor exits.
+#
+# Never blocks a login: if the import is missing or fails, the session runs
+# anyway.
 
-[ $# -gt 0 ] || { echo "usage: ${0##*/} COMMAND [ARGS...]" >&2; exit 2; }
+me=${0##*/}
+wayland=
+if [ "${1:-}" = --wayland ]; then
+    wayland=1
+    shift
+fi
+[ $# -gt 0 ] || { echo "usage: $me [--wayland] COMMAND [ARGS...]" >&2; exit 2; }
 
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    # Only the variables that are actually set (greetd passes XDG_SESSION_*
-    # and XDG_CURRENT_DESKTOP; startx sets DISPLAY and XAUTHORITY).
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# import VAR...: the named variables that are set, into systemd --user + D-Bus.
+import() {
     vars=
-    for v in DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP; do
+    for v in "$@"; do
         eval "[ -n \"\${$v:-}\" ]" && vars="$vars $v"
     done
-    if [ -n "$vars" ]; then
-        t=; command -v timeout >/dev/null 2>&1 && t="timeout 10"
-        # shellcheck disable=SC2086 # word lists on purpose
-        $t dbus-update-activation-environment --systemd $vars >/dev/null 2>&1 ||
-            echo "${0##*/}: couldn't import$vars into systemd/D-Bus; continuing" >&2
-    fi
+    [ -n "$vars" ] || return 0
+    t=; have timeout && t="timeout 10"
+    # shellcheck disable=SC2086 # word lists on purpose
+    $t dbus-update-activation-environment --systemd $vars >/dev/null 2>&1 ||
+        echo "$me: couldn't import$vars into systemd/D-Bus; continuing" >&2
+}
+
+SESSION_VARS="XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP"
+
+if ! have dbus-update-activation-environment; then
+    exec "$@"
 fi
+
+if [ -z "$wayland" ]; then
+    # shellcheck disable=SC2086
+    import DISPLAY XAUTHORITY $SESSION_VARS
+    exec "$@"
+fi
+
+# Wayland. Sockets that already exist (another session's) don't count.
+rt=${XDG_RUNTIME_DIR:-}
+if [ -z "$rt" ] || [ ! -d "$rt" ]; then
+    echo "$me: no XDG_RUNTIME_DIR, can't find the compositor's socket; not importing" >&2
+    exec "$@"
+fi
+before=$(cd "$rt" && ls -d wayland-* 2>/dev/null | tr '\n' ' ')
+compositor=$$   # this shell's pid, which exec hands to the compositor
+(
+    i=0
+    while [ "$i" -lt 60 ]; do
+        sleep 0.5
+        i=$((i + 1))
+        kill -0 "$compositor" 2>/dev/null || exit 0
+        for s in "$rt"/wayland-*; do
+            [ -S "$s" ] || continue
+            name=${s##*/}
+            case " $before " in *" $name "*) continue ;; esac
+            WAYLAND_DISPLAY=$name
+            export WAYLAND_DISPLAY
+            # DISPLAY too, if the compositor's XWayland set one up by now.
+            # shellcheck disable=SC2086
+            import WAYLAND_DISPLAY DISPLAY $SESSION_VARS
+            exit 0
+        done
+    done
+    echo "$me: no new Wayland socket in $rt after 30 s; not importing" >&2
+) </dev/null >/dev/null 2>&1 &
 
 exec "$@"
