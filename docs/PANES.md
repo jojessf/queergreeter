@@ -9,7 +9,7 @@ console.
 
 | Kind | Status | Notes |
 |---|---|---|
-| Procedural animation (`life`, `plasma`, `fire`, `matrix`, `bonsai`, `bonsai-sakura`, `rainstorm`, `thunderstorm`, `fog`, `warp`) | ✅ | Implements `Animation`; computed every frame. |
+| Procedural animation (`life`, `plasma`, `fire`, `matrix`, `bonsai`, `bonsai-sakura`, `rainstorm`, `thunderstorm`, `fog`, `warp`, `ring`) | ✅ | Implements `Animation`; computed every frame. |
 | Pre-rendered GIF (`gif`) | ✅ | Decoded ahead of time by `jgreet-prerender`; the greeter only plays clips back (see below). |
 | Still image (PNG) | 🧪 planned | Same route as GIFs. |
 | Other terminal programs (cmatrix, cava, …) | 🚫 not planned | Would need a pty + terminal emulator inside the greeter, running arbitrary programs as `_greetd` on the login screen. Port the effect as an `Animation` instead. |
@@ -21,7 +21,7 @@ In `/etc/jojessgreet/config.toml` (see `sample.config.toml`):
 ```toml
 [[pane]]
 anim = "plasma"      # life | plasma | fire | matrix | bonsai | bonsai-sakura |
-                     # rainstorm | thunderstorm | fog | warp | gif | login
+                     # rainstorm | thunderstorm | fog | warp | ring | gif | login
 pulse = true         # optional: keypress ring + flash (any pane, gif too)
 x = 75               # left edge, percent of screen width
 y = 0                # top edge, percent of screen height
@@ -37,8 +37,14 @@ fit = "cover"        # gif only, optional: contain (default) | cover | stretch
   `background` (login included) colours its black pixels and blank cells.
   `terminal` leaves the terminal's own (alacritty's default is a dark grey).
   Off truecolor, colours snap to the nearest palette entry (8 on the console).
+  On truecolor a colour for the screen `background` is also set as the
+  terminal's own while the greeter runs, so the few pixels beyond the last
+  row and column match; `terminal` panes then show that colour too.
+- `background = "transparent"` (any pane but login) blends the pane over
+  whatever is below: black is see-through, the rest adds its light. Below
+  truecolor, only the background colour underneath is kept.
 - Panes stack: they're drawn in config order and each is opaque (border
-  and inside), so a later pane covers earlier ones where they overlap. The
+  and inside; except `transparent` ones), so a later pane covers earlier ones where they overlap. The
   login box is always drawn last, on top, with a blank background. Example:
   `sample.stack.toml` (a full-screen thunderstorm with panes floating over it).
 - Borders use plain box-drawing glyphs (`┌─┐│└┘`), which the console font
@@ -62,6 +68,15 @@ fit = "cover"        # gif only, optional: contain (default) | cover | stretch
     swirl into it.
   - `warp`: a 3D starfield that cruises, then eases into warp (long radial
     streaks) and back every 10-20 s; keys give it a kick.
+  - `ring`: a softly glowing ring; each key sends smooth waves out of it at
+    random places. A comet runs round it while a password is checked, it goes
+    red after a wrong one and amber under caps lock (from
+    `Scene::set_status`; the greeter doesn't call that yet). Best small, with
+    `background = "transparent"` and `border = false`. Its own settings:
+    `ring_colors = ["#0096dc", "#00fff0"]` (it drifts between the two),
+    `wave_colors = [["#008cff", "#3cfff5"], ["#9600ff", "#ff3cdc"]]` (ranges
+    from ring to crest, picked at random) and `waves = [0.3, 0.3, 0.45]` (the
+    waves of one key: rough peaks in parts of the ring's radius).
   - `rainstorm`, `thunderstorm` and `warp` default to braille glyphs (thin
     streaks); the rest to blocks. `glyphs = ...` overrides.
 - `pulse` (any pane): `true` adds a keypress pulse: a ring spreads from the
@@ -123,6 +138,7 @@ treat x and y alike.
        fn resize(&mut self, cols: u16, rows: u16); // pane size in cells
        fn step(&mut self, dt: f64);                // advance dt seconds
        fn poke(&mut self, _poke: Poke) {}          // Key | AuthFailed | AuthOk
+       fn set_status(&mut self, _s: Status) {}     // checking, caps lock
        fn draw(&self, px: &mut Pixels);            // canvas cleared to black
        fn glyphs(&self) -> GlyphSet { GlyphSet::Blocks }
    }

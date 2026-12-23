@@ -17,7 +17,7 @@ pub use profile::Profile;
 pub use symbols::GlyphSet;
 
 use palette::Palette;
-use ratatui_core::buffer::Buffer;
+use ratatui_core::buffer::{Buffer, Cell};
 use ratatui_core::layout::Rect;
 use ratatui_core::style::Color;
 use symbols::Symbol;
@@ -71,59 +71,92 @@ impl Renderer {
                 let Some(cell) = buf.cell_mut((area.x + col, area.y + row)) else {
                     continue;
                 };
+                self.put(cell, raw, symbols, background);
+            }
+        }
+    }
+
+    /// Like [`Renderer::draw`], but blended over what `buf` already shows:
+    /// black pixels are see-through, others add their light to the picture
+    /// underneath. Where the cell below has no exact colours (off truecolor),
+    /// or holds text, only its background is kept.
+    pub fn draw_over(&self, px: &Pixels, glyphs: GlyphSet, area: Rect, buf: &mut Buffer) {
+        let area = area.intersection(buf.area);
+        let symbols = self.profile.glyphs(glyphs).symbols();
+        for row in 0..area.height.min(px.rows()) {
+            for col in 0..area.width.min(px.cols()) {
+                let raw = px.cell(col, row);
                 if raw.iter().all(|c| c.is_black()) {
-                    cell.reset();
-                    cell.set_bg(background);
                     continue;
                 }
-                let lab = raw.map(Oklab::from_rgb);
-                // None = black, which must end up as the terminal background.
-                let (ch, fg, bg) = match self.profile {
-                    Profile::Truecolor => {
-                        let m = matcher::match_cell(&lab, symbols);
-                        (m.ch, rgb_color(m.fg.to_rgb()), rgb_color(m.bg.to_rgb()))
-                    }
-                    Profile::Indexed256 => {
-                        let m = matcher::match_cell(&lab, symbols);
-                        (
-                            m.ch,
-                            indexed_color(self.pal256.nearest(m.fg)),
-                            indexed_color(self.pal256.nearest(m.bg)),
-                        )
-                    }
-                    Profile::Console16 => {
-                        let (ch, f, b) =
-                            matcher::match_cell_quantized(&lab, symbols, &self.fg16, &self.bg8);
-                        (ch, console_color(f), console_color(b))
-                    }
+                let Some(cell) = buf.cell_mut((area.x + col, area.y + row)) else {
+                    continue;
                 };
-                match (fg, bg) {
-                    (None, None) => {
-                        cell.reset();
-                        cell.set_bg(background);
-                    }
-                    (Some(f), None) => {
-                        cell.set_char(ch).set_fg(f).set_bg(background);
-                    }
-                    // Black foreground: Reset there would be the terminal's
-                    // default *text* colour (white specks on edges). Use the
-                    // inverse glyph instead, so black lands in the background.
-                    (None, Some(b)) => match inverse(symbols, ch) {
-                        Some(inv) => {
-                            cell.set_char(inv).set_fg(b).set_bg(background);
-                        }
-                        None => {
-                            let black = match background {
-                                Color::Reset => self.black(),
-                                c => c,
-                            };
-                            cell.set_char(ch).set_fg(black).set_bg(b);
-                        }
-                    },
-                    (Some(f), Some(b)) => {
-                        cell.set_char(ch).set_fg(f).set_bg(b);
-                    }
+                let below = pixels_of(cell);
+                let background = match cell.bg {
+                    Color::Rgb(0, 0, 0) | Color::Reset => cell.bg,
+                    Color::Rgb(..) => self.black(),
+                    other => other,
+                };
+                let raw = std::array::from_fn(|i| screen(raw[i], below[i]));
+                self.put(cell, raw, symbols, background);
+            }
+        }
+    }
+
+    /// Writes one cell's 8 sub-pixels as the best glyph and colours.
+    fn put(&self, cell: &mut Cell, raw: [Rgb; 8], symbols: &[Symbol], background: Color) {
+        if raw.iter().all(|c| c.is_black()) {
+            cell.reset();
+            cell.set_bg(background);
+            return;
+        }
+        let lab = raw.map(Oklab::from_rgb);
+        // None = black, which must end up as the terminal background.
+        let (ch, fg, bg) = match self.profile {
+            Profile::Truecolor => {
+                let m = matcher::match_cell(&lab, symbols);
+                (m.ch, rgb_color(m.fg.to_rgb()), rgb_color(m.bg.to_rgb()))
+            }
+            Profile::Indexed256 => {
+                let m = matcher::match_cell(&lab, symbols);
+                (
+                    m.ch,
+                    indexed_color(self.pal256.nearest(m.fg)),
+                    indexed_color(self.pal256.nearest(m.bg)),
+                )
+            }
+            Profile::Console16 => {
+                let (ch, f, b) =
+                    matcher::match_cell_quantized(&lab, symbols, &self.fg16, &self.bg8);
+                (ch, console_color(f), console_color(b))
+            }
+        };
+        match (fg, bg) {
+            (None, None) => {
+                cell.reset();
+                cell.set_bg(background);
+            }
+            (Some(f), None) => {
+                cell.set_char(ch).set_fg(f).set_bg(background);
+            }
+            // Black foreground: Reset there would be the terminal's
+            // default *text* colour (white specks on edges). Use the
+            // inverse glyph instead, so black lands in the background.
+            (None, Some(b)) => match inverse(symbols, ch) {
+                Some(inv) => {
+                    cell.set_char(inv).set_fg(b).set_bg(background);
                 }
+                None => {
+                    let black = match background {
+                        Color::Reset => self.black(),
+                        c => c,
+                    };
+                    cell.set_char(ch).set_fg(black).set_bg(b);
+                }
+            },
+            (Some(f), Some(b)) => {
+                cell.set_char(ch).set_fg(f).set_bg(b);
             }
         }
     }
@@ -157,6 +190,32 @@ impl Renderer {
             Profile::Console16 => Color::Black,
         }
     }
+}
+
+/// What a drawn cell shows, as 8 sub-pixels; anything but exact colours is
+/// black. Text counts as its background.
+fn pixels_of(cell: &Cell) -> [Rgb; 8] {
+    let rgb = |c: Color| match c {
+        Color::Rgb(r, g, b) => Rgb::new(r, g, b),
+        _ => Rgb::BLACK,
+    };
+    let (fg, bg) = (rgb(cell.fg), rgb(cell.bg));
+    let mut chars = cell.symbol().chars();
+    let mask = match (chars.next(), chars.next()) {
+        (Some(ch), None) => GlyphSet::All
+            .symbols()
+            .iter()
+            .find(|s| s.ch == ch)
+            .map_or(0, |s| s.mask),
+        _ => 0,
+    };
+    std::array::from_fn(|i| if mask >> i & 1 == 1 { fg } else { bg })
+}
+
+/// Adds light without clipping: black changes nothing.
+fn screen(a: Rgb, b: Rgb) -> Rgb {
+    let f = |a: u8, b: u8| (255 - (255 - a as u16) * (255 - b as u16) / 255) as u8;
+    Rgb::new(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
 }
 
 /// The glyph with the opposite sub-pixel mask, if the set has one.
@@ -281,5 +340,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn draw_over_blends_and_leaves_black_alone() {
+        let r = Renderer::new(Profile::Truecolor);
+        let area = Rect::new(0, 0, 3, 1);
+        let mut buf = Buffer::empty(area);
+        // Red below everywhere; blue light on the middle cell only.
+        let mut px = Pixels::new(3, 1);
+        px.clear(Rgb::new(200, 0, 0));
+        r.draw(&px, GlyphSet::Blocks, area, &mut buf);
+        let before = buf.clone();
+        px.clear(Rgb::BLACK);
+        px.fill_rect(2, 0, 2, 4, Rgb::new(0, 0, 200));
+        r.draw_over(&px, GlyphSet::Blocks, area, &mut buf);
+        assert_eq!(buf[(0, 0)], before[(0, 0)]);
+        assert_eq!(buf[(2, 0)], before[(2, 0)]);
+        assert_eq!(pixels_of(&buf[(1, 0)]), [Rgb::new(200, 0, 200); 8]);
+        // Half a cell over an explicit black background keeps that background.
+        let mut buf = Buffer::empty(area);
+        buf[(0, 0)].set_bg(Color::Rgb(0, 0, 0));
+        px.clear(Rgb::BLACK);
+        px.fill_rect(0, 0, 1, 4, Rgb::new(0, 0, 200));
+        r.draw_over(&px, GlyphSet::Blocks, area, &mut buf);
+        assert_eq!(buf[(0, 0)].bg, Color::Rgb(0, 0, 0));
+        assert_eq!(buf[(0, 0)].symbol(), "▌");
     }
 }

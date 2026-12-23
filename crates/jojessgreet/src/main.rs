@@ -93,9 +93,17 @@ fn main() -> ExitCode {
     };
     let channels = greetd::spawn(transport);
 
+    let edge = edge_colour(&cfg.scene);
     let app = app::App::new(cfg, warnings, list, channels, mock);
     let mut terminal = ratatui::init();
+    if let Some(set) = &edge {
+        send_to_terminal(set);
+    }
     let outcome = app.run(&mut terminal);
+    if edge.is_some() {
+        // OSC 111: back to the terminal's own background.
+        send_to_terminal("\x1b]111\x07");
+    }
     ratatui::restore();
 
     match outcome {
@@ -111,6 +119,26 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// OSC 11, making the screen's `background` the terminal's own. Cells can't
+/// cover the few pixels left over when the screen isn't a whole number of
+/// rows or columns; the terminal fills those itself, which showed as a grey
+/// strip under a black screen. `None` when the background is the terminal's
+/// already, or off truecolor (the Linux console has no such setting).
+fn edge_colour(scene: &jgreet_scene::SceneConfig) -> Option<String> {
+    if scene.profile() != jgreet_render::Profile::Truecolor {
+        return None;
+    }
+    let c = jgreet_scene::parse_background(&scene.background).flatten()?;
+    Some(format!("\x1b]11;#{:02x}{:02x}{:02x}\x07", c.r, c.g, c.b))
+}
+
+/// Only cosmetic, so a failed write is ignored.
+fn send_to_terminal(s: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = out.write_all(s.as_bytes()).and_then(|()| out.flush());
 }
 
 fn print_xrandr_plan(cfg: &config::Config, warnings: &[String]) -> ExitCode {
@@ -218,5 +246,25 @@ fn print_check(cfg: &config::Config, warnings: &[String], list: &[sessions::Sess
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edge_colour_follows_the_background_on_truecolor_only() {
+        let mut scene = jgreet_scene::SceneConfig::new("/nonexistent");
+        scene.profile = "truecolor".into();
+        assert_eq!(edge_colour(&scene), None); // "terminal"
+        scene.background = "black".into();
+        assert_eq!(edge_colour(&scene).as_deref(), Some("\x1b]11;#000000\x07"));
+        scene.background = "#18a0ff".into();
+        assert_eq!(edge_colour(&scene).as_deref(), Some("\x1b]11;#18a0ff\x07"));
+        for p in ["256", "console"] {
+            scene.profile = p.into();
+            assert_eq!(edge_colour(&scene), None, "{p}");
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! The background and animated panes, drawn behind a login box.
 
-use jgreet_anim::{Animation, Clip, ClipPlayer, Fit, Pane, Poke, Rng};
+use jgreet_anim::{Animation, Clip, ClipPlayer, Fit, Pane, Poke, Ring, Rng, Status};
 use jgreet_render::{GlyphSet, Renderer};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -40,6 +40,7 @@ impl Scene {
                             &renderer,
                             p.background_rgb(&cfg.background),
                         ));
+                        pane = pane.with_transparency(p.is_transparent());
                         if let Some(on) = p.pulse {
                             pane = pane.with_pulse(on);
                         }
@@ -74,6 +75,13 @@ impl Scene {
         }
     }
 
+    /// Tells every pane what the login is doing; call it when that changes.
+    pub fn set_status(&mut self, status: Status) {
+        for (_, p) in &mut self.panes {
+            p.set_status(status);
+        }
+    }
+
     /// Draws the background and the panes over the whole frame, and nothing
     /// else: no login box, no blank space for one (QueerLock's `-u`).
     pub fn draw_panes(&mut self, f: &mut Frame) {
@@ -91,9 +99,10 @@ impl Scene {
             let mut rect = pane_rect(cfg, area, gap);
             let pane_bg = bg_color(&self.renderer, cfg.background_rgb(&self.cfg.background));
             if cfg.border && rect.width > 2 && rect.height > 2 {
-                let block = Block::bordered()
-                    .border_style(border)
-                    .style(Style::new().bg(pane_bg));
+                let mut block = Block::bordered().border_style(border);
+                if !cfg.is_transparent() {
+                    block = block.style(Style::new().bg(pane_bg));
+                }
                 let inner = block.inner(rect);
                 f.render_widget(block, rect);
                 rect = inner;
@@ -146,6 +155,13 @@ fn animation(
     rng: &mut Rng,
 ) -> Result<Option<Box<dyn Animation>>, String> {
     let glyphs = p.glyphs.as_deref().and_then(GlyphSet::from_name);
+    if p.anim == "ring" {
+        return Ok(Some(Box::new(Ring::new(
+            rng.fork(),
+            glyphs.unwrap_or(GlyphSet::Blocks),
+            p.ring_style().unwrap_or_default(),
+        ))));
+    }
     if p.anim != "gif" {
         return Ok(jgreet_anim::by_name(&p.anim, rng, glyphs));
     }

@@ -14,6 +14,7 @@ pub mod life;
 pub mod matrix;
 pub mod plasma;
 pub mod rainstorm;
+pub mod ring;
 pub mod rng;
 pub mod sakura;
 pub mod thunderstorm;
@@ -32,6 +33,7 @@ pub use life::Life;
 pub use matrix::Matrix;
 pub use plasma::Plasma;
 pub use rainstorm::Rainstorm;
+pub use ring::{Ring, RingStyle};
 pub use rng::Rng;
 pub use sakura::BonsaiSakura;
 pub use thunderstorm::Thunderstorm;
@@ -46,6 +48,16 @@ pub enum Poke {
     AuthOk,
 }
 
+/// What the login is doing right now, for animations that show it. As with
+/// [`Poke`], never anything about what was typed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    /// A password is being checked.
+    pub checking: bool,
+    /// Caps lock is on.
+    pub caps: bool,
+}
+
 pub trait Animation: Send {
     fn name(&self) -> &'static str;
     /// Called with the pane's size in cells whenever it changes (and first).
@@ -53,6 +65,8 @@ pub trait Animation: Send {
     /// Advance by `dt` seconds.
     fn step(&mut self, dt: f64);
     fn poke(&mut self, _poke: Poke) {}
+    /// Called when the login's state changes; most animations ignore it.
+    fn set_status(&mut self, _status: Status) {}
     /// For animations with a keypress pulse of their own (plasma): turn it
     /// on or off and return true, so [`Pane::with_pulse`] doesn't layer the
     /// generic [`effect::Pulse`] over it. Others keep the default (false).
@@ -90,6 +104,11 @@ pub fn by_name(name: &str, rng: &mut Rng, glyphs: Option<GlyphSet>) -> Option<Bo
         )),
         "fog" => Box::new(Fog::new(rng.fork(), glyphs.unwrap_or(GlyphSet::Blocks))),
         "warp" => Box::new(Warp::new(rng.fork(), glyphs.unwrap_or(GlyphSet::Braille))),
+        "ring" => Box::new(Ring::new(
+            rng.fork(),
+            glyphs.unwrap_or(GlyphSet::Blocks),
+            RingStyle::default(),
+        )),
         _ => return None,
     })
 }
@@ -101,6 +120,7 @@ pub struct Pane {
     sized: bool,
     pulse: Option<effect::Pulse>,
     background: Color,
+    transparent: bool,
 }
 
 impl Pane {
@@ -111,6 +131,7 @@ impl Pane {
             sized: false,
             pulse: None,
             background: Color::Reset,
+            transparent: false,
         }
     }
 
@@ -118,6 +139,12 @@ impl Pane {
     /// `Color::Reset` (the default) for the terminal's own background.
     pub fn with_background(mut self, background: Color) -> Self {
         self.background = background;
+        self
+    }
+
+    /// Blend over whatever is already in the buffer; black is see-through.
+    pub fn with_transparency(mut self, on: bool) -> Self {
+        self.transparent = on;
         self
     }
 
@@ -153,6 +180,10 @@ impl Pane {
         }
     }
 
+    pub fn set_status(&mut self, status: Status) {
+        self.anim.set_status(status);
+    }
+
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, renderer: &Renderer) {
         if !self.sized || (self.px.cols(), self.px.rows()) != (area.width, area.height) {
             self.px.resize(area.width, area.height);
@@ -164,7 +195,11 @@ impl Pane {
         if let Some(p) = &self.pulse {
             p.apply(&mut self.px);
         }
-        renderer.draw_on(&self.px, self.anim.glyphs(), area, buf, self.background);
+        if self.transparent {
+            renderer.draw_over(&self.px, self.anim.glyphs(), area, buf);
+        } else {
+            renderer.draw_on(&self.px, self.anim.glyphs(), area, buf, self.background);
+        }
     }
 }
 
@@ -174,7 +209,8 @@ mod tests {
     use jgreet_render::Profile;
 
     /// Every name `by_name` knows.
-    const ALL: [&str; 10] = [
+    const ALL: [&str; 11] = [
+        "ring",
         "life",
         "fire",
         "bonsai",

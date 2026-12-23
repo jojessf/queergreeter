@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use jgreet_anim::RingStyle;
 use serde::Deserialize;
 
 /// Every `anim` a pane may have.
@@ -18,6 +19,7 @@ pub const ANIMS: &[&str] = &[
     "thunderstorm",
     "fog",
     "warp",
+    "ring",
     "gif",
     "login",
 ];
@@ -72,7 +74,16 @@ pub struct PaneConfig {
     pub pulse: Option<bool>,
     /// What this pane's black pixels and blank cells show (`terminal`,
     /// `black` or `#rrggbb`); unset = the screen's `background`.
+    /// `transparent` blends the pane over whatever is below it.
     pub background: Option<String>,
+    /// For `anim = "ring"`: the two colours the ring drifts between.
+    pub ring_colors: Option<[String; 2]>,
+    /// For `anim = "ring"`: colour ranges, from the ring to a wave's crest;
+    /// every wave takes one at random.
+    pub wave_colors: Option<Vec<[String; 2]>>,
+    /// For `anim = "ring"`: the waves of a keypress, each as its rough peak
+    /// height in parts of the ring's radius (0.1 = 10%).
+    pub waves: Option<Vec<f64>>,
 }
 
 /// A background setting: `Some(None)` = the terminal's own, `Some(Some(c))`
@@ -94,6 +105,11 @@ pub fn parse_background(s: &str) -> Option<Option<jgreet_render::Rgb>> {
         g: byte(2)?,
         b: byte(4)?,
     }))
+}
+
+fn colour_range(range: &[String; 2]) -> Option<(jgreet_render::Rgb, jgreet_render::Rgb)> {
+    let colour = |s: &String| parse_background(s).flatten();
+    Some((colour(&range[0])?, colour(&range[1])?))
 }
 
 fn yes() -> bool {
@@ -124,7 +140,32 @@ impl PaneConfig {
             fit: None,
             pulse: None,
             background: None,
+            ring_colors: None,
+            wave_colors: None,
+            waves: None,
         }
+    }
+
+    /// Whether what is below this pane shows through it.
+    pub fn is_transparent(&self) -> bool {
+        self.background.as_deref().map(str::trim) == Some("transparent")
+    }
+
+    /// The `ring_colors`, `wave_colors` and `waves` settings; `None` if one
+    /// of them is no good.
+    pub fn ring_style(&self) -> Option<RingStyle> {
+        let mut style = RingStyle::default();
+        if let Some(r) = &self.ring_colors {
+            style.ring = colour_range(r)?;
+        }
+        if let Some(w) = &self.wave_colors {
+            style.waves = w.iter().map(colour_range).collect::<Option<_>>()?;
+        }
+        if let Some(p) = &self.waves {
+            let ok = p.len() <= 8 && p.iter().all(|p| (0.0..=1.0).contains(p));
+            style.peaks = ok.then(|| p.clone())?;
+        }
+        Some(style)
     }
 
     /// This pane's background: its own setting, else the screen's.
@@ -179,11 +220,20 @@ impl SceneConfig {
             if p.background
                 .as_deref()
                 .is_some_and(|b| parse_background(b).is_none())
+                && (p.is_login() || !p.is_transparent())
             {
                 warnings.push(format!(
-                    "bad pane background {:?} (terminal, black or #rrggbb); using the screen's",
+                    "bad pane background {:?} (terminal, black, #rrggbb or, except for login, transparent); using the screen's",
                     p.background.take().unwrap_or_default()
                 ));
+            }
+            if p.ring_style().is_none() {
+                warnings.push(
+                    "bad ring settings (ring_colors = [\"#rrggbb\", \"#rrggbb\"], wave_colors = a list \
+                     of those, waves = up to 8 numbers from 0 to 1); using the built-in ones"
+                        .into(),
+                );
+                (p.ring_colors, p.wave_colors, p.waves) = (None, None, None);
             }
         }
         cfg.fps = cfg.fps.min(60);
@@ -332,5 +382,27 @@ mod tests {
         for a in ANIMS.iter().filter(|a| !matches!(**a, "gif" | "login")) {
             assert!(jgreet_anim::by_name(a, &mut rng, None).is_some(), "{a}");
         }
+    }
+
+    #[test]
+    fn ring_settings_and_transparency() {
+        let mut cfg = SceneConfig::new("/x");
+        let mut ring = PaneConfig::new("ring", 40, 40, 20, 20);
+        ring.background = Some("transparent".into());
+        ring.wave_colors = Some(vec![["#102030".into(), "#405060".into()]]);
+        ring.waves = Some(vec![0.1]);
+        cfg.panes.push(ring.clone());
+        assert!(cfg.check().is_empty());
+        assert_eq!(cfg.panes.last(), Some(&ring));
+        let style = ring.ring_style().unwrap();
+        assert_eq!((style.waves.len(), style.peaks.len()), (1, 1));
+        // Bad ring settings fall back; the login box can't be transparent.
+        ring.ring_colors = Some(["cyan".into(), "#00ffff".into()]);
+        let mut login = PaneConfig::login_default();
+        login.background = Some("transparent".into());
+        cfg.panes = vec![ring, login];
+        assert_eq!(cfg.check().len(), 2);
+        assert_eq!(cfg.panes[0].ring_colors, None);
+        assert_eq!(cfg.panes[1].background, None);
     }
 }

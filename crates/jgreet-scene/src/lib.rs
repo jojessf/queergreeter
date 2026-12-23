@@ -24,6 +24,6 @@ mod layout;
 mod scene;
 
 pub use config::{ANIMS, PaneConfig, SceneConfig, clip_ref_ok, parse_background};
-pub use jgreet_anim::Poke;
+pub use jgreet_anim::{Poke, Status};
 pub use layout::{Row, login_lines, login_rect, pane_rect};
 pub use scene::{LoginBox, Scene, bg_color};
