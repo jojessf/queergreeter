@@ -6,19 +6,16 @@
 
 use std::io;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use jgreet_anim::{Pane, Poke, Rng};
-use jgreet_render::{GlyphSet, Renderer};
+use jgreet_scene::{Poke, Scene, login_lines};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 use zeroize::Zeroizing;
 
-use crate::config::{Config, PaneConfig, parse_background};
+use crate::config::Config;
 use crate::greetd::{FromGreetd, ToGreetd};
 use crate::remember::Remember;
 use crate::sessions::Session;
@@ -60,8 +57,7 @@ pub struct App {
     prompt: Option<(String, bool)>,
     messages: Vec<(String, Color)>,
     stage: Stage,
-    panes: Vec<(PaneConfig, Pane)>,
-    renderer: Renderer,
+    scene: Scene,
     to_greetd: Sender<ToGreetd>,
     from_greetd: Receiver<FromGreetd>,
 }
@@ -74,49 +70,8 @@ impl App {
         channels: (Sender<ToGreetd>, Receiver<FromGreetd>),
         mock: bool,
     ) -> Self {
-        let remember = Remember::new(&cfg.cache_dir);
-        let renderer = Renderer::new(cfg.profile());
-        let mut rng = Rng::from_time();
-        let mut warnings = warnings;
-        let panes = if cfg.fps == 0 {
-            vec![]
-        } else {
-            cfg.panes
-                .iter()
-                .filter(|p| !p.is_login())
-                .filter_map(|p| {
-                    let glyphs = p.glyphs.as_deref().and_then(GlyphSet::from_name);
-                    let anim: Box<dyn jgreet_anim::Animation> = if p.anim == "gif" {
-                        // The only file a pane reads; a bad clip just drops the pane.
-                        let path = cfg.clip_path(p.file.as_deref()?);
-                        match jgreet_anim::Clip::load(&path) {
-                            Ok(clip) => Box::new(jgreet_anim::ClipPlayer::new(
-                                clip,
-                                glyphs.unwrap_or(GlyphSet::Blocks),
-                                p.fit
-                                    .as_deref()
-                                    .and_then(jgreet_anim::Fit::from_name)
-                                    .unwrap_or_default(),
-                            )),
-                            Err(e) => {
-                                warnings
-                                    .push(format!("clip {}: {e}; pane skipped", path.display()));
-                                return None;
-                            }
-                        }
-                    } else {
-                        jgreet_anim::by_name(&p.anim, &mut rng, glyphs)?
-                    };
-                    let pane = Pane::new(anim)
-                        .with_background(bg_color(&renderer, p.background_rgb(&cfg.background)));
-                    let pane = match p.pulse {
-                        Some(on) => pane.with_pulse(on),
-                        None => pane,
-                    };
-                    Some((p.clone(), pane))
-                })
-                .collect()
-        };
+        let remember = Remember::new(&cfg.scene.cache_dir);
+        let (scene, scene_warnings) = Scene::new(cfg.scene.clone());
         let user = remember.last_user().unwrap_or_default();
         let remembered = (!user.is_empty())
             .then(|| remember.session_for(&user))
@@ -124,7 +79,6 @@ impl App {
         let selected =
             crate::sessions::pick(&sessions, remembered.as_deref(), &cfg.default_session);
         let mut app = App {
-            renderer,
             hostname: hostname(),
             mock,
             sessions,
@@ -136,12 +90,12 @@ impl App {
             prompt: None,
             messages: Vec::new(),
             stage: Stage::User,
-            panes,
+            scene,
             to_greetd: channels.0,
             from_greetd: channels.1,
             cfg,
         };
-        for w in warnings {
+        for w in warnings.into_iter().chain(scene_warnings) {
             app.message(w, Color::Yellow);
         }
         if app.sessions.is_empty() {
@@ -158,15 +112,13 @@ impl App {
     }
 
     pub fn run(mut self, terminal: &mut DefaultTerminal) -> io::Result<Outcome> {
-        let frame = Duration::from_secs_f64(1.0 / self.cfg.fps.max(10) as f64);
+        let frame = self.cfg.scene.frame_time();
         let mut last = Instant::now();
         loop {
             let now = Instant::now();
             let dt = (now - last).as_secs_f64();
             last = now;
-            for (_, p) in &mut self.panes {
-                p.step(dt);
-            }
+            self.scene.step(dt);
 
             loop {
                 match self.from_greetd.try_recv() {
@@ -203,12 +155,6 @@ impl App {
         self.messages.push((text, color));
         if self.messages.len() > MAX_MESSAGES {
             self.messages.remove(0);
-        }
-    }
-
-    fn poke(&mut self, poke: Poke) {
-        for (_, p) in &mut self.panes {
-            p.poke(poke);
         }
     }
 
@@ -282,7 +228,7 @@ impl App {
                 KeyCode::Char('u') if ctrl => self.user.clear(),
                 KeyCode::Char(c) if !ctrl && self.user.len() < MAX_INPUT => {
                     self.user.push(c);
-                    self.poke(Poke::Key);
+                    self.scene.poke(Poke::Key);
                 }
                 _ => {}
             },
@@ -298,7 +244,7 @@ impl App {
                 KeyCode::Char('u') if ctrl => self.answer.clear(),
                 KeyCode::Char(c) if !ctrl && self.answer.len() < MAX_INPUT => {
                     self.answer.push(c);
-                    self.poke(Poke::Key);
+                    self.scene.poke(Poke::Key);
                 }
                 _ => {}
             },
@@ -317,7 +263,7 @@ impl App {
             FromGreetd::PamError(t) => self.message(t, Color::Red),
             FromGreetd::AuthFailed(t) => {
                 self.message(format!("login failed: {t}"), Color::Red);
-                self.poke(Poke::AuthFailed);
+                self.scene.poke(Poke::AuthFailed);
                 self.prompt = None;
                 // Ask again for the same user.
                 self.login();
@@ -328,7 +274,7 @@ impl App {
                     self.cancel_to_user();
                     return None;
                 };
-                self.poke(Poke::AuthOk);
+                self.scene.poke(Poke::AuthOk);
                 self.remember.save(&self.user, &session.id);
                 let cmd = self.cfg.session_command(&session);
                 let env = session.env();
@@ -351,40 +297,7 @@ impl App {
     }
 
     fn draw(&mut self, f: &mut Frame) {
-        let area = f.area();
-        let border = Style::new().fg(Color::DarkGray);
-        let gap = self.cfg.gap;
-        let screen_bg = bg_color(
-            &self.renderer,
-            parse_background(&self.cfg.background).flatten(),
-        );
-        if screen_bg != Color::Reset {
-            f.render_widget(Block::new().style(Style::new().bg(screen_bg)), area);
-        }
-        for (cfg, pane) in &mut self.panes {
-            let mut rect = pane_rect(cfg, area, gap);
-            let pane_bg = bg_color(&self.renderer, cfg.background_rgb(&self.cfg.background));
-            if cfg.border && rect.width > 2 && rect.height > 2 {
-                let block = Block::bordered()
-                    .border_style(border)
-                    .style(Style::new().bg(pane_bg));
-                let inner = block.inner(rect);
-                f.render_widget(block, rect);
-                rect = inner;
-            }
-            pane.render(rect, f.buffer_mut(), &self.renderer);
-        }
-
-        let login = self
-            .cfg
-            .panes
-            .iter()
-            .find(|p| p.is_login())
-            .cloned()
-            .unwrap_or_else(PaneConfig::login_default);
-        let login_bg = bg_color(&self.renderer, login.background_rgb(&self.cfg.background));
-        let rect = login_rect(&login, area, gap);
-        f.render_widget(Clear, rect);
+        let login = self.scene.draw(f);
         let dim = Style::new().fg(Color::DarkGray);
         let bold = Style::new().add_modifier(Modifier::BOLD);
         let cursor = |on: bool| Span::raw(if on { "▏" } else { "" });
@@ -422,135 +335,16 @@ impl App {
             Span::styled(session, bold),
             Span::raw(" ▸"),
         ]);
+        let (w, h) = login.inner_size();
         let lines = login_lines(
-            rect.width.saturating_sub(2) as usize,
-            rect.height.saturating_sub(2) as usize,
-            [("user:".into(), user), (pass_label, pass)],
-            env,
+            w,
+            h,
+            vec![("user:".into(), user), (pass_label, pass)],
+            Some(env),
             &self.messages,
         );
-        // Hostname centred in the top border, whatever the box's width.
-        let title = Line::from(format!(" {} ", self.hostname)).centered();
-        f.render_widget(
-            Paragraph::new(lines)
-                .block(Block::bordered().title(title))
-                .style(Style::new().bg(login_bg)),
-            rect,
-        );
+        login.render(f, &self.hostname, lines);
     }
-}
-
-/// A background setting as a cell colour; `None` = the terminal's own.
-fn bg_color(renderer: &Renderer, rgb: Option<jgreet_render::Rgb>) -> Color {
-    rgb.map_or(Color::Reset, |c| renderer.background(c))
-}
-
-/// A pane's rectangle: its percentages of the screen less `gap` cells all
-/// round, then `gap` cells off its right and bottom unless it reaches the
-/// screen's edge. Panes that meet edge to edge get exactly `gap` cells
-/// between them, and `gap` from the screen's edges.
-fn pane_rect(p: &PaneConfig, area: Rect, gap: u16) -> Rect {
-    let inner = Rect::new(
-        area.x + gap.min(area.width / 2),
-        area.y + gap.min(area.height / 2),
-        area.width.saturating_sub(2 * gap),
-        area.height.saturating_sub(2 * gap),
-    );
-    let pct = |v: u16, of: u16| (v as u32 * of as u32 / 100) as u16;
-    let x0 = pct(p.x, inner.width);
-    let y0 = pct(p.y, inner.height);
-    let mut x1 = pct(p.x + p.w, inner.width);
-    let mut y1 = pct(p.y + p.h, inner.height);
-    if p.x + p.w < 100 {
-        x1 = x1.saturating_sub(gap).max(x0);
-    }
-    if p.y + p.h < 100 {
-        y1 = y1.saturating_sub(gap).max(y0);
-    }
-    Rect::new(inner.x + x0, inner.y + y0, x1 - x0, y1 - y0)
-}
-
-/// The login box: its pane's rectangle, grown (around its centre, inside the
-/// screen) to at least MIN_LOGIN_W x MIN_LOGIN_H so it stays usable.
-fn login_rect(p: &PaneConfig, area: Rect, gap: u16) -> Rect {
-    const MIN_LOGIN_W: u16 = 30;
-    const MIN_LOGIN_H: u16 = 5;
-    let r = pane_rect(p, area, gap);
-    let (x, w) = grow(r.x, r.width, MIN_LOGIN_W, area.x, area.width);
-    let (y, h) = grow(r.y, r.height, MIN_LOGIN_H, area.y, area.height);
-    Rect::new(x, y, w, h)
-}
-
-/// Grows the span `pos..pos+len` to `min` (at most `size`) around its centre,
-/// kept inside `start..start+size`.
-fn grow(pos: u16, len: u16, min: u16, start: u16, size: u16) -> (u16, u16) {
-    if len >= min || size == 0 {
-        return (pos, len);
-    }
-    let new = min.min(size);
-    let mid = pos as i32 + len as i32 / 2;
-    let lo = (mid - new as i32 / 2).clamp(start as i32, (start + size - new) as i32);
-    (lo as u16, new)
-}
-
-/// Narrowest the field column gets, so the block doesn't move while typing.
-const FIELD_W: usize = 16;
-
-/// The login box's text for an inner area of `w` x `h` cells: the two
-/// `(label, value)` rows with their colons in one column and the values
-/// left-aligned after them, the block centred across (on a field column of
-/// at least FIELD_W, so typing doesn't move it); then the session picker
-/// `env`, unlabelled and centred on its own, so it re-centres for each
-/// session; then messages, each centred on its own; the lot centred down.
-/// Short boxes drop the spacer lines first, then the oldest messages.
-fn login_lines(
-    w: usize,
-    h: usize,
-    rows: [(String, Vec<Span<'static>>); 2],
-    env: Line<'static>,
-    messages: &[(String, Color)],
-) -> Vec<Line<'static>> {
-    let dim = Style::new().fg(Color::DarkGray);
-    let label_w = rows
-        .iter()
-        .map(|(l, _)| l.chars().count())
-        .max()
-        .unwrap_or(0);
-    let value_w = rows
-        .iter()
-        .map(|(_, v)| v.iter().map(Span::width).sum::<usize>())
-        .max()
-        .unwrap_or(0)
-        .max(FIELD_W);
-    let left = " ".repeat(w.saturating_sub(label_w + 1 + value_w) / 2);
-    let roomy = h >= 5 + messages.len().max(1);
-
-    let mut out = Vec::new();
-    for (label, value) in rows {
-        let mut spans = vec![
-            Span::raw(left.clone()),
-            Span::styled(format!("{label:>label_w$} "), dim),
-        ];
-        spans.extend(value);
-        out.push(Line::from(spans));
-    }
-    if roomy {
-        out.push(Line::raw(""));
-    }
-    out.push(env.centered());
-    let room = h.saturating_sub(out.len() + usize::from(roomy));
-    let shown = &messages[messages.len().saturating_sub(room)..];
-    if roomy && !shown.is_empty() {
-        out.push(Line::raw(""));
-    }
-    for (text, color) in shown {
-        out.push(Line::styled(text.clone(), Style::new().fg(*color)).centered());
-    }
-    // Equal blank lines above and below (an odd one goes below).
-    let top = h.saturating_sub(out.len()) / 2;
-    let mut lines = vec![Line::raw(""); top];
-    lines.extend(out);
-    lines
 }
 
 fn hostname() -> String {
@@ -564,6 +358,8 @@ fn hostname() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jgreet_scene::{login_rect, pane_rect};
+    use ratatui::layout::Rect;
 
     /// Panes stack in config order: each is opaque (border and inside), so a
     /// later pane hides whatever earlier panes drew there, and the login box
@@ -586,15 +382,15 @@ mod tests {
         let sym = |x, y| buf[(x, y)].symbol().to_string();
 
         // The background pane's border runs round the screen, 1 cell in.
-        let bg = pane_rect(&cfg.panes[0], area, 1);
+        let bg = pane_rect(&cfg.scene.panes[0], area, 1);
         assert_eq!((bg.x, bg.y), (1, 1));
         assert_eq!(sym(bg.x, bg.y), "┌");
         // The middle pane's corners sit on top of the background's interior.
-        let mid = pane_rect(&cfg.panes[1], area, 1);
+        let mid = pane_rect(&cfg.scene.panes[1], area, 1);
         assert_eq!(sym(mid.x, mid.y), "┌");
         assert_eq!(sym(mid.right() - 1, mid.y), "┐");
         // The login box covers the middle pane's bottom-right corner.
-        let login = login_rect(&cfg.panes[2], area, 1);
+        let login = login_rect(&cfg.scene.panes[2], area, 1);
         assert!(login.contains((mid.right() - 1, mid.bottom() - 1).into()));
         assert_eq!(sym(login.x, login.y), "┌");
         assert_ne!(sym(mid.right() - 1, mid.bottom() - 1), "┘");
@@ -616,131 +412,13 @@ mod tests {
         // Screen edge (outside every pane): black.
         assert_eq!(buf[(0, 39)].bg, Color::Rgb(0, 0, 0));
         // The pane's border cell takes the pane's colour.
-        let pane = pane_rect(&cfg.panes[0], Rect::new(0, 0, 120, 40), 1);
+        let pane = pane_rect(&cfg.scene.panes[0], Rect::new(0, 0, 120, 40), 1);
         assert_eq!(buf[(pane.x, pane.y)].bg, Color::Rgb(0x10, 0x20, 0x30));
         // Inside the login box: its grey.
-        let login = login_rect(&cfg.panes[1], Rect::new(0, 0, 120, 40), 1);
+        let login = login_rect(&cfg.scene.panes[1], Rect::new(0, 0, 120, 40), 1);
         assert_eq!(
             buf[(login.x + 1, login.bottom() - 2)].bg,
             Color::Rgb(0x18, 0x18, 0x18)
         );
-    }
-
-    #[test]
-    fn login_box_uses_its_pane_and_grows_when_tiny() {
-        let area = Rect::new(0, 0, 174, 49);
-        let p = PaneConfig::login_default();
-        assert_eq!(login_rect(&p, area, 1), pane_rect(&p, area, 1));
-        // 2% x 2% is far too small: grown around its centre, inside the screen.
-        let tiny = PaneConfig::new("login", 98, 50, 2, 2);
-        let r = login_rect(&tiny, area, 1);
-        assert_eq!((r.width, r.height), (30, 5));
-        assert!(r.right() <= area.right() && r.bottom() <= area.bottom());
-        let r = login_rect(&tiny, Rect::new(0, 0, 10, 3), 1);
-        assert_eq!((r.width, r.height), (10, 3));
-    }
-
-    #[test]
-    fn pane_rects_tile_without_gaps() {
-        let area = Rect::new(0, 0, 241, 67);
-        let l = pane_rect(&PaneConfig::new("life", 0, 0, 25, 50), area, 0);
-        let r = pane_rect(&PaneConfig::new("life", 25, 0, 75, 50), area, 0);
-        assert_eq!(l.right(), r.x);
-        assert_eq!(l.width + r.width, 241);
-        let full = pane_rect(&PaneConfig::new("life", 0, 0, 100, 100), area, 0);
-        assert_eq!(full, area);
-    }
-
-    fn text(l: &Line) -> String {
-        l.spans.iter().map(|s| s.content.as_ref()).collect()
-    }
-
-    fn rows(user: &str, pass: &str) -> [(String, Vec<Span<'static>>); 2] {
-        [
-            ("user:".into(), vec![Span::raw(user.to_string())]),
-            ("pass:".into(), vec![Span::raw(pass.to_string())]),
-        ]
-    }
-
-    fn env(name: &str) -> Line<'static> {
-        Line::raw(format!("◂ {name} ▸"))
-    }
-
-    #[test]
-    fn login_text_is_centred_and_colon_aligned() {
-        let lines = login_lines(52, 9, rows("jojess", ""), env("i3 · x11"), &[]);
-        // 3 rows + 1 spacer = 4 lines in 9: 2 blank above, 3 below.
-        assert_eq!(lines.len(), 6);
-        assert!(lines[..2].iter().all(|l| text(l).is_empty()));
-        let (u, p) = (text(&lines[2]), text(&lines[3]));
-        assert!(text(&lines[4]).is_empty());
-        // Colons line up; values start one column after them.
-        let colon = u.find(':').unwrap();
-        assert_eq!(p.find(':'), Some(colon));
-        assert_eq!(&u[colon + 2..], "jojess");
-        // Block = 5 label + 1 + 16 field = 22 wide in 52: 15 each side.
-        assert_eq!(u.find('u'), Some(15));
-        // The session picker: no label, centred on its own.
-        assert_eq!(text(&lines[5]), "◂ i3 · x11 ▸");
-        assert_eq!(lines[5].alignment, Some(ratatui::layout::Alignment::Center));
-        // Typing (or another session) doesn't move the fields.
-        let typed = login_lines(
-            52,
-            9,
-            rows("jojessfurryqueer", "••••"),
-            env("sway · wayland"),
-            &[],
-        );
-        assert_eq!(text(&typed[2]).find(':'), Some(colon));
-    }
-
-    #[test]
-    fn hostname_title_is_centred_in_the_border() {
-        use ratatui::buffer::Buffer;
-        use ratatui::widgets::Widget;
-        let area = Rect::new(0, 0, 20, 3);
-        let mut buf = Buffer::empty(area);
-        Block::bordered()
-            .title(Line::from(" yori ").centered())
-            .render(area, &mut buf);
-        let top: String = (0..20).map(|x| buf[(x, 0)].symbol().to_string()).collect();
-        assert_eq!(top, "┌────── yori ──────┐");
-    }
-
-    #[test]
-    fn login_messages_centre_alone_and_short_boxes_shed_lines() {
-        let msgs = vec![("login failed".to_string(), Color::Red)];
-        let lines = login_lines(52, 9, rows("a", ""), env("i3"), &msgs);
-        let last = lines.last().unwrap();
-        assert_eq!(text(last), "login failed");
-        assert_eq!(last.alignment, Some(ratatui::layout::Alignment::Center));
-        // 3 rows + 2 spacers + 1 message = 6 lines in 9: 1 blank above.
-        assert_eq!(lines.len(), 7);
-        // A 3-row box keeps the fields and the picker, no spacers or messages.
-        let tight = login_lines(52, 3, rows("a", ""), env("i3"), &msgs);
-        assert_eq!(tight.len(), 3);
-        assert!(tight[..2].iter().all(|l| text(l).contains(':')));
-        assert_eq!(text(&tight[2]), "◂ i3 ▸");
-    }
-
-    #[test]
-    fn gap_is_exact_between_tiles_and_at_edges() {
-        for (w, h) in [(174, 49), (174, 54), (80, 24), (241, 67)] {
-            let area = Rect::new(0, 0, w, h);
-            for gap in [0, 1, 3] {
-                let r: Vec<Rect> = [(0, 33), (33, 34), (67, 33)]
-                    .iter()
-                    .map(|&(at, len)| {
-                        pane_rect(&PaneConfig::new("life", at, at, len, len), area, gap)
-                    })
-                    .collect();
-                assert_eq!((r[0].x, r[0].y), (gap, gap), "{w}x{h} gap {gap}");
-                assert_eq!(r[1].x - r[0].right(), gap, "{w}x{h} gap {gap}");
-                assert_eq!(r[2].x - r[1].right(), gap, "{w}x{h} gap {gap}");
-                assert_eq!(r[1].y - r[0].bottom(), gap, "{w}x{h} gap {gap}");
-                assert_eq!(w - r[2].right(), gap, "{w}x{h} gap {gap}");
-                assert_eq!(h - r[2].bottom(), gap, "{w}x{h} gap {gap}");
-            }
-        }
     }
 }

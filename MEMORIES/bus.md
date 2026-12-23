@@ -19,3 +19,7 @@ JojessF said to expect project scope / background info from these agents and to 
 - JojessF allowed reading any `*.rs` in the projects of TERMIMG, WAVFOMO and GAYMPC
   (/nu/code/vibe/termimg, /nu/code/vibe/wavfomo, /nu/code/vibe/gayncmpcpp). Only .rs files; ask for anything else.
 - 2026-12-21 GREET.N answer (now at ~/greetd/rjbm; address by instance, name is duplicated): inbox file m_j7kp2jxlcan7sbkia6cuzmolvm-jgreet-review-answers.md. Greeter user _greetd (uid 977, no extra groups, no `greeter` user). Rootless Xorg as _greetd UNVERIFIED (Xwrapper allowed_users=console; fixes need_root_rights=yes = system change, JojessF decides). seatd not installed; cage seat via logind untested. TERM on TTY unverified: suggests `env TERM=linux`. XDG_VTNR unverified (we default to 7). Advice: keep ssh open during live tests, keep disgreet line commented, test a 2nd greetd on vt5 first, keep pam_env in /etc/pam.d/greetd. Not yet acted on (needs JojessF OK).
+
+## Session 2026-12-23
+- Registered as session_name JG, class `jg`, instance `pqbt`, autonomy `confirm`. Watcher: `a2a wait --then-recv --as pqbt`.
+- Sibling: QL (`~/jg/jqlp`), works on QueerLock in its own repo.

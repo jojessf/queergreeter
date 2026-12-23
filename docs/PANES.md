@@ -128,8 +128,8 @@ treat x and y alike.
    }
    ```
 
-2. Register it in `jgreet_anim::by_name` and in the config validator
-   (`crates/jojessgreet/src/config.rs`, the `matches!` on `p.anim`).
+2. Register it in `jgreet_anim::by_name` and in `ANIMS`
+   (`crates/jgreet-scene/src/config.rs`).
 3. Add a test that it survives `resize(0, 0)` and odd sizes: **a greeter must
    never panic.**
 

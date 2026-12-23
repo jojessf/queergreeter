@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/jgreet-render", "crates/jgreet-anim", "crates/jojessgreet",
-    "crates/jgreet-prerender"]
+members = ["crates/jgreet-render", "crates/jgreet-anim", "crates/jgreet-scene",
+    "crates/jojessgreet", "crates/jgreet-prerender"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 jgreet-render = { path = "crates/jgreet-render" }
 jgreet-anim = { path = "crates/jgreet-anim" }
+jgreet-scene = { path = "crates/jgreet-scene" }
 ratatui-core = "0.1"
 ratatui = "0.30"
 

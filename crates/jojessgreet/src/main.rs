@@ -191,7 +191,7 @@ fn lint_config(path: &std::path::Path) -> ExitCode {
         println!("{}: {w}", path.display());
     }
     if warnings.is_empty() {
-        let n = cfg.panes.len();
+        let n = cfg.scene.panes.len();
         println!("{}: ok ({n} panes, one of them login)", path.display());
         ExitCode::SUCCESS
     } else {
@@ -203,8 +203,8 @@ fn print_check(cfg: &config::Config, warnings: &[String], list: &[sessions::Sess
     for w in warnings {
         println!("warning: {w}");
     }
-    println!("profile: {:?} ({})", cfg.profile(), cfg.profile);
-    println!("panes: {}", cfg.panes.len());
+    println!("profile: {:?} ({})", cfg.scene.profile(), cfg.scene.profile);
+    println!("panes: {}", cfg.scene.panes.len());
     let selected = sessions::pick(list, None, &cfg.default_session);
     println!("sessions ({}):", list.len());
     for (i, s) in list.iter().enumerate() {

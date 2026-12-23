@@ -85,8 +85,10 @@ crates/
   jgreet-render/   cell graphics: Oklab, palettes, glyph sets, matcher
   jgreet-anim/     Animation trait, panes, pulse effect, life, plasma, fire, matrix,
                    bonsai, bonsai-sakura, rain/thunderstorm, fog, warp, clip player
+  jgreet-scene/    pane config and checks, layout, drawing, login box layout; shared
+                   with QueerLock (a separate repo) by path
   jgreet-prerender/  GIF -> .jgclip, plus a terminal preview
-  jojessgreet/     the greeter: config, sessions, greetd, remember, UI, display
+  jojessgreet/     the greeter: own config, sessions, greetd, remember, UI, display
 contrib/           launchers greetd runs (jojessgreet-x11, jojessgreet-cage),
                    x11-session.sh + i3-greeter.conf (kiosk i3), cage-session.sh,
                    alacritty.toml

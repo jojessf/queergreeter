@@ -1,0 +1,16 @@
+[package]
+name = "jgreet-scene"
+description = "Pane config, layout and drawing shared by QueerGreeter and QueerLock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jgreet-render.workspace = true
+jgreet-anim.workspace = true
+ratatui.workspace = true
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+toml = "1"

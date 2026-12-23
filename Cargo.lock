@@ -565,12 +565,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "jgreet-scene"
+version = "0.1.0"
+dependencies = [
+ "jgreet-anim",
+ "jgreet-render",
+ "ratatui",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "jojessgreet"
 version = "0.1.0"
 dependencies = [
  "greetd_ipc",
- "jgreet-anim",
  "jgreet-render",
+ "jgreet-scene",
  "ratatui",
  "serde",
  "serde_json",

@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use jgreet_scene::{PaneConfig, SceneConfig};
 use serde::Deserialize;
 
 use crate::sessions::split_exec;
@@ -11,7 +12,7 @@ use crate::sessions::split_exec;
 pub const DEFAULT_PATH: &str = "/etc/jojessgreet/config.toml";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "Keys")]
 pub struct Config {
     /// Session id (`.desktop` file stem) or name preselected for new users.
     pub default_session: String,
@@ -21,20 +22,51 @@ pub struct Config {
     pub x_wrapper: String,
     /// Prefix for Wayland sessions; empty = run their `Exec` as is.
     pub wayland_wrapper: String,
-    /// `auto`, `truecolor`, `256` or `console`.
-    pub profile: String,
-    /// Animation frame rate; 0 turns animations off.
-    pub fps: u32,
-    /// Where remembered users/sessions live.
-    pub cache_dir: String,
-    /// Empty cells around the screen edge and between panes (at most 10).
-    pub gap: u16,
-    /// Screen background behind and between panes: `terminal` (the
-    /// terminal's own, e.g. alacritty's grey), `black`, or `#rrggbb`.
-    pub background: String,
+    /// The keys shared with QueerLock: `profile`, `fps`, `cache_dir`,
+    /// `gap`, `background` and the `[[pane]]`s. Remembered users/sessions
+    /// live in `cache_dir` too.
+    pub scene: SceneConfig,
     pub display: DisplayConfig,
+}
+
+/// The config file's keys as written; unset ones take [`Config::default`]'s
+/// values. Flat, so an unknown key anywhere is an error with its line number.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Keys {
+    default_session: Option<String>,
+    hide_sessions: Option<Vec<String>>,
+    x_wrapper: Option<String>,
+    wayland_wrapper: Option<String>,
+    profile: Option<String>,
+    fps: Option<u32>,
+    cache_dir: Option<String>,
+    gap: Option<u16>,
+    background: Option<String>,
+    display: Option<DisplayConfig>,
     #[serde(rename = "pane")]
-    pub panes: Vec<PaneConfig>,
+    panes: Option<Vec<PaneConfig>>,
+}
+
+impl From<Keys> for Config {
+    fn from(k: Keys) -> Self {
+        let d = Config::default();
+        Config {
+            default_session: k.default_session.unwrap_or(d.default_session),
+            hide_sessions: k.hide_sessions.unwrap_or(d.hide_sessions),
+            x_wrapper: k.x_wrapper.unwrap_or(d.x_wrapper),
+            wayland_wrapper: k.wayland_wrapper.unwrap_or(d.wayland_wrapper),
+            scene: SceneConfig {
+                profile: k.profile.unwrap_or(d.scene.profile),
+                fps: k.fps.unwrap_or(d.scene.fps),
+                cache_dir: k.cache_dir.unwrap_or(d.scene.cache_dir),
+                gap: k.gap.unwrap_or(d.scene.gap),
+                background: k.background.unwrap_or(d.scene.background),
+                panes: k.panes.unwrap_or(d.scene.panes),
+            },
+            display: k.display.unwrap_or(d.display),
+        }
+    }
 }
 
 /// Monitors, for the X11 launch path. See `display.rs`.
@@ -67,94 +99,6 @@ impl Default for DisplayConfig {
     }
 }
 
-/// A pane, positioned in percent of the screen (0..=100). Panes stack in
-/// config order (each is opaque, later on top); the login box is always
-/// drawn last, on top of everything, with a blank background.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct PaneConfig {
-    pub anim: String,
-    pub x: u16,
-    pub y: u16,
-    pub w: u16,
-    pub h: u16,
-    /// `console`, `blocks`, `braille` or `all`; the animation's choice if unset.
-    pub glyphs: Option<String>,
-    /// Draw a thin border around the pane (default true).
-    #[serde(default = "yes")]
-    pub border: bool,
-    /// For `anim = "gif"`: a clip name (`<cache_dir>/clips/<name>.jgclip`,
-    /// made by jgreet-prerender at install) or an absolute .jgclip path.
-    pub file: Option<String>,
-    /// For `anim = "gif"`: `contain` (default), `cover` or `stretch`.
-    pub fit: Option<String>,
-    /// Keypress pulse (a ring from the centre plus a flash): `true` on,
-    /// `false` off, unset = the animation's own default (plasma pulses by
-    /// itself, nothing else does). Works on every pane, gif included.
-    pub pulse: Option<bool>,
-    /// What this pane's black pixels and blank cells show (`terminal`,
-    /// `black` or `#rrggbb`); unset = the screen's `background`.
-    pub background: Option<String>,
-}
-
-/// A background setting: `Some(None)` = the terminal's own, `Some(Some(c))`
-/// = that colour, `None` = not a valid setting.
-pub fn parse_background(s: &str) -> Option<Option<jgreet_render::Rgb>> {
-    let s = s.trim();
-    match s {
-        "terminal" => return Some(None),
-        "black" => return Some(Some(jgreet_render::Rgb::BLACK)),
-        _ => {}
-    }
-    let hex = s.strip_prefix('#')?;
-    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
-    Some(Some(jgreet_render::Rgb {
-        r: byte(0)?,
-        g: byte(2)?,
-        b: byte(4)?,
-    }))
-}
-
-fn yes() -> bool {
-    true
-}
-
-impl PaneConfig {
-    /// The login box when a config has none: the middle of a 3 x 3 grid.
-    pub(crate) fn login_default() -> Self {
-        PaneConfig::new("login", 33, 33, 34, 34)
-    }
-
-    /// The login box's place, as given by the one `anim = "login"` pane.
-    pub fn is_login(&self) -> bool {
-        self.anim == "login"
-    }
-
-    pub(crate) fn new(anim: &str, x: u16, y: u16, w: u16, h: u16) -> Self {
-        PaneConfig {
-            anim: anim.into(),
-            x,
-            y,
-            w,
-            h,
-            glyphs: None,
-            border: true,
-            file: None,
-            fit: None,
-            pulse: None,
-            background: None,
-        }
-    }
-
-    /// This pane's background: its own setting, else the screen's.
-    pub fn background_rgb(&self, screen: &str) -> Option<jgreet_render::Rgb> {
-        parse_background(self.background.as_deref().unwrap_or(screen)).flatten()
-    }
-}
-
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -163,26 +107,8 @@ impl Default for Config {
             hide_sessions: vec!["lightdm-xsession".into()],
             x_wrapper: "startx /opt/jojessgreet/bin/jojessgreet-session".into(),
             wayland_wrapper: "/opt/jojessgreet/bin/jojessgreet-session --wayland".into(),
-            profile: "auto".into(),
-            fps: 30,
-            cache_dir: "/var/cache/jojessgreet".into(),
-            gap: 1,
-            background: "terminal".into(),
+            scene: SceneConfig::new("/var/cache/jojessgreet"),
             display: DisplayConfig::default(),
-            // A 3 x 3 grid at 0/33/67% (33/34/33 wide and tall); `gap` spaces it.
-            panes: vec![
-                PaneConfig::new("life", 0, 0, 33, 33),
-                PaneConfig::new("bonsai", 33, 0, 34, 33),
-                PaneConfig::new("plasma", 67, 0, 33, 33),
-                PaneConfig::new("fire", 0, 33, 33, 34),
-                PaneConfig::login_default(),
-                PaneConfig::new("matrix", 67, 33, 33, 34),
-                PaneConfig::new("plasma", 0, 67, 33, 33),
-                // No GIF here: a clip name would tie the binary to one
-                // install's files. The sample puts a gif pane in this slot.
-                PaneConfig::new("life", 33, 67, 34, 33),
-                PaneConfig::new("life", 67, 67, 33, 33),
-            ],
         }
     }
 }
@@ -227,30 +153,6 @@ impl Config {
             ));
             cfg.wayland_wrapper = Config::default().wayland_wrapper;
         }
-        if jgreet_render::Profile::from_name(&cfg.profile).is_none() && cfg.profile != "auto" {
-            warnings.push(format!("unknown profile {:?}; using auto", cfg.profile));
-            cfg.profile = "auto".into();
-        }
-        if parse_background(&cfg.background).is_none() {
-            warnings.push(format!(
-                "bad background {:?} (terminal, black or #rrggbb); using terminal",
-                cfg.background
-            ));
-            cfg.background = "terminal".into();
-        }
-        for p in &mut cfg.panes {
-            if p.background
-                .as_deref()
-                .is_some_and(|b| parse_background(b).is_none())
-            {
-                warnings.push(format!(
-                    "bad pane background {:?} (terminal, black or #rrggbb); using the screen's",
-                    p.background.take().unwrap_or_default()
-                ));
-            }
-        }
-        cfg.fps = cfg.fps.min(60);
-        cfg.gap = cfg.gap.min(10);
         let ok_mode = cfg.display.mode.split_once('x').is_some_and(|(w, h)| {
             w.parse::<u16>().is_ok_and(|w| w > 0) && h.parse::<u16>().is_ok_and(|h| h > 0)
         });
@@ -261,63 +163,8 @@ impl Config {
             ));
             cfg.display.mode = DisplayConfig::default().mode;
         }
-        cfg.panes.retain(|p| {
-            let ok_anim = matches!(p.anim.as_str(), "life" | "plasma" | "fire" | "matrix" | "bonsai" | "bonsai-sakura" | "rainstorm" | "thunderstorm" | "fog" | "warp" | "gif" | "login");
-            let ok_file = p.anim != "gif" || p.file.as_deref().is_some_and(clip_ref_ok);
-            let ok_glyphs = p
-                .glyphs
-                .as_deref()
-                .is_none_or(|g| jgreet_render::GlyphSet::from_name(g).is_some());
-            let ok_fit = p.fit.as_deref().is_none_or(|f| jgreet_anim::Fit::from_name(f).is_some());
-            if !ok_anim {
-                warnings.push(format!("unknown animation {:?}; pane skipped", p.anim));
-            } else if !ok_glyphs {
-                warnings.push(format!("unknown glyphs {:?}; pane skipped", p.glyphs));
-            } else if !ok_fit {
-                warnings.push(format!(
-                    "unknown fit {:?} (contain, cover or stretch); pane skipped",
-                    p.fit
-                ));
-            } else if !ok_file {
-                warnings.push(format!(
-                    "gif pane needs file = a clip name or an absolute .jgclip path (got {:?}); pane skipped",
-                    p.file
-                ));
-            }
-            ok_anim && ok_glyphs && ok_fit && ok_file
-        });
-        for p in &mut cfg.panes {
-            p.x = p.x.min(100);
-            p.y = p.y.min(100);
-            p.w = p.w.min(100 - p.x);
-            p.h = p.h.min(100 - p.y);
-        }
-        // Exactly one login pane: none -> the default one, extras dropped.
-        let logins = cfg.panes.iter().filter(|p| p.anim == "login").count();
-        if logins == 0 {
-            warnings.push("no pane with anim = \"login\"; using a centred one".into());
-            cfg.panes.push(PaneConfig::login_default());
-        } else if logins > 1 {
-            warnings.push(format!(
-                "{logins} panes with anim = \"login\"; using the first"
-            ));
-            let mut seen = false;
-            cfg.panes
-                .retain(|p| p.anim != "login" || !std::mem::replace(&mut seen, true));
-        }
+        warnings.extend(cfg.scene.check());
         (cfg, warnings)
-    }
-
-    /// Where a gif pane's clip lives: absolute paths as given, names under
-    /// `<cache_dir>/clips/`.
-    pub fn clip_path(&self, file: &str) -> std::path::PathBuf {
-        if file.starts_with('/') {
-            file.into()
-        } else {
-            std::path::Path::new(&self.cache_dir)
-                .join("clips")
-                .join(format!("{file}.jgclip"))
-        }
     }
 
     pub fn x_wrapper_args(&self) -> Option<Vec<String>> {
@@ -331,29 +178,12 @@ impl Config {
             &split_exec(&self.wayland_wrapper).unwrap_or_default(),
         )
     }
-
-    pub fn profile(&self) -> jgreet_render::Profile {
-        jgreet_render::Profile::from_name(&self.profile)
-            .unwrap_or_else(jgreet_render::Profile::detect)
-    }
-}
-
-/// A clip name (letters, digits, `-`, `_`, `.`; not starting with `.`) or an
-/// absolute path ending in `.jgclip` without `..` parts.
-fn clip_ref_ok(f: &str) -> bool {
-    if f.starts_with('/') {
-        return f.ends_with(".jgclip") && !f.split('/').any(|c| c == "..");
-    }
-    !f.is_empty()
-        && f.len() <= 64
-        && !f.starts_with('.')
-        && f.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jgreet_scene::parse_background;
 
     #[test]
     fn empty_is_default() {
@@ -366,15 +196,15 @@ mod tests {
         let (cfg, warnings) = Config::parse(text);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(cfg.default_session, "i3");
-        assert_eq!(cfg.panes.iter().filter(|p| p.is_login()).count(), 1);
+        assert_eq!(cfg.scene.panes.iter().filter(|p| p.is_login()).count(), 1);
     }
 
     #[test]
     fn stack_config_parses_cleanly() {
         let (cfg, warnings) = Config::parse(include_str!("../../../sample.stack.toml"));
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(cfg.panes[0].anim, "thunderstorm");
-        assert_eq!(cfg.panes.iter().filter(|p| p.is_login()).count(), 1);
+        assert_eq!(cfg.scene.panes[0].anim, "thunderstorm");
+        assert_eq!(cfg.scene.panes.iter().filter(|p| p.is_login()).count(), 1);
     }
 
     #[test]
@@ -382,8 +212,8 @@ mod tests {
         let text = include_str!("../../../sample.showcase.toml");
         let (cfg, warnings) = Config::parse(text);
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(cfg.panes.len(), 9);
-        assert_eq!(cfg.panes.iter().filter(|p| p.is_login()).count(), 1);
+        assert_eq!(cfg.scene.panes.len(), 9);
+        assert_eq!(cfg.scene.panes.iter().filter(|p| p.is_login()).count(), 1);
     }
 
     /// A login pane, so test configs don't warn about missing one.
@@ -396,8 +226,8 @@ mod tests {
              [[pane]]\nanim = \"plasma\"\nx = 0\ny = 0\nw = 10\nh = 10\nborder = false\n{LOGIN}",
         ));
         assert!(w.is_empty(), "{w:?}");
-        assert!(cfg.panes[0].border);
-        assert!(!cfg.panes[1].border);
+        assert!(cfg.scene.panes[0].border);
+        assert!(!cfg.scene.panes[1].border);
     }
 
     #[test]
@@ -421,7 +251,7 @@ mod tests {
         );
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(
-            cfg.panes[0].background_rgb(&cfg.background),
+            cfg.scene.panes[0].background_rgb(&cfg.scene.background),
             Some(Rgb {
                 r: 0x18,
                 g: 0x18,
@@ -429,12 +259,12 @@ mod tests {
             })
         );
         let (cfg, w) = Config::parse(&format!("background = \"nope\"\n{LOGIN}"));
-        assert_eq!((w.len(), cfg.background.as_str()), (1, "terminal"));
+        assert_eq!((w.len(), cfg.scene.background.as_str()), (1, "terminal"));
         let (cfg, w) = Config::parse(
             "[[pane]]\nanim = \"login\"\nx = 40\ny = 40\nw = 20\nh = 20\nbackground = \"grey\"\n",
         );
         assert_eq!(w.len(), 1, "{w:?}");
-        assert_eq!(cfg.panes[0].background, None);
+        assert_eq!(cfg.scene.panes[0].background, None);
     }
 
     #[test]
@@ -444,11 +274,11 @@ mod tests {
         };
         let (cfg, w) = Config::parse(&pane(""));
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(cfg.panes[1].pulse, None);
+        assert_eq!(cfg.scene.panes[1].pulse, None);
         for (text, want) in [("pulse = true", true), ("pulse = false", false)] {
             let (cfg, w) = Config::parse(&pane(text));
             assert!(w.is_empty(), "{w:?}");
-            assert_eq!(cfg.panes[1].pulse, Some(want));
+            assert_eq!(cfg.scene.panes[1].pulse, Some(want));
         }
         for bad in ["pulse = \"yes\"", "pulse = 1"] {
             let (cfg, w) = Config::parse(&pane(bad));
@@ -464,9 +294,9 @@ mod tests {
         // names compiled in).
         let (cfg, w) = Config::parse(include_str!("../../../sample.ninegird.toml"));
         assert!(w.is_empty(), "{w:?}");
-        let defaults = Config::default().panes;
-        assert_eq!(cfg.panes.len(), defaults.len());
-        for (s, d) in cfg.panes.iter().zip(&defaults) {
+        let defaults = Config::default().scene.panes;
+        assert_eq!(cfg.scene.panes.len(), defaults.len());
+        for (s, d) in cfg.scene.panes.iter().zip(&defaults) {
             assert_eq!((s.x, s.y, s.w, s.h), (d.x, d.y, d.w, d.h));
             if s.anim != "gif" {
                 assert_eq!(s, d);
@@ -482,7 +312,7 @@ mod tests {
         };
         for ok in ["file = \"cat\"", "file = \"/tmp/x.jgclip\""] {
             let (cfg, w) = Config::parse(&pane(ok));
-            assert!(w.is_empty() && cfg.panes.len() == 2, "{ok}: {w:?}");
+            assert!(w.is_empty() && cfg.scene.panes.len() == 2, "{ok}: {w:?}");
         }
         for bad in [
             "",
@@ -492,11 +322,11 @@ mod tests {
             "file = \"/etc/shadow\"",
         ] {
             let (cfg, w) = Config::parse(&pane(bad));
-            assert!(cfg.panes.len() == 1 && w.len() == 1, "{bad}: {w:?}");
+            assert!(cfg.scene.panes.len() == 1 && w.len() == 1, "{bad}: {w:?}");
         }
         let cfg = Config::default();
         assert_eq!(
-            cfg.clip_path("cat"),
+            cfg.scene.clip_path("cat"),
             std::path::Path::new("/var/cache/jojessgreet/clips/cat.jgclip")
         );
     }
@@ -506,11 +336,11 @@ mod tests {
         let pane = |a: &str| format!("[[pane]]\nanim = \"{a}\"\nx = 0\ny = 0\nw = 10\nh = 10\n");
         let (cfg, w) = Config::parse(&pane("life"));
         assert_eq!(w.len(), 1, "{w:?}");
-        assert_eq!(cfg.panes.iter().filter(|p| p.is_login()).count(), 1);
+        assert_eq!(cfg.scene.panes.iter().filter(|p| p.is_login()).count(), 1);
         let (cfg, w) = Config::parse(&(pane("login") + &pane("login") + &pane("fire")));
         assert_eq!(w.len(), 1, "{w:?}");
-        assert_eq!(cfg.panes.iter().filter(|p| p.is_login()).count(), 1);
-        assert_eq!(cfg.panes.len(), 2);
+        assert_eq!(cfg.scene.panes.iter().filter(|p| p.is_login()).count(), 1);
+        assert_eq!(cfg.scene.panes.len(), 2);
         let (_, w) = Config::parse(&(pane("login") + &pane("fire")));
         assert!(w.is_empty(), "{w:?}");
     }
@@ -553,9 +383,9 @@ mod tests {
         );
         assert_eq!(w.len(), 3, "{w:?}");
         assert_eq!(cfg.x_wrapper, Config::default().x_wrapper);
-        assert_eq!(cfg.profile, "auto");
-        assert_eq!(cfg.fps, 60);
-        assert_eq!(cfg.panes.len(), 2);
-        assert_eq!((cfg.panes[0].w, cfg.panes[0].h), (10, 100));
+        assert_eq!(cfg.scene.profile, "auto");
+        assert_eq!(cfg.scene.fps, 60);
+        assert_eq!(cfg.scene.panes.len(), 2);
+        assert_eq!((cfg.scene.panes[0].w, cfg.scene.panes[0].h), (10, 100));
     }
 }

@@ -141,13 +141,13 @@ mod tests {
         let out = merge(SAMPLE, over, "hosts/niwaishi.toml").unwrap();
         let (cfg, w) = Config::parse(&out);
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(cfg.gap, 2);
+        assert_eq!(cfg.scene.gap, 2);
         assert_eq!(cfg.display.primary, "DisplayPort-2");
         assert!(out.contains("primary = \"DisplayPort-2\"  # hosts/niwaishi.toml"));
         assert_eq!(out.matches("primary =").count(), 1);
         // Everything else, comments included, is the sample's.
         assert_eq!(out.lines().count(), SAMPLE.lines().count());
-        assert_eq!(cfg.panes, Config::parse(SAMPLE).0.panes);
+        assert_eq!(cfg.scene.panes, Config::parse(SAMPLE).0.scene.panes);
     }
 
     #[test]
@@ -161,7 +161,10 @@ mod tests {
             "{out}"
         );
         let (cfg, w) = Config::parse(&out);
-        assert!(w.is_empty() && cfg.gap == 3 && cfg.display.span, "{w:?}");
+        assert!(
+            w.is_empty() && cfg.scene.gap == 3 && cfg.display.span,
+            "{w:?}"
+        );
     }
 
     #[test]
@@ -171,9 +174,9 @@ mod tests {
         let out = merge(SAMPLE, over, "o").unwrap();
         let (cfg, w) = Config::parse(&out);
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(cfg.panes.len(), 2);
-        assert_eq!(cfg.panes[1].anim, "fire");
-        assert!(!cfg.panes[1].border);
+        assert_eq!(cfg.scene.panes.len(), 2);
+        assert_eq!(cfg.scene.panes[1].anim, "fire");
+        assert!(!cfg.scene.panes[1].border);
     }
 
     #[test]
