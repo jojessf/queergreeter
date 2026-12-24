@@ -4,6 +4,8 @@
 //! averaging happen in Oklab, which gives much better nearest-colour matches
 //! and cluster means than raw sRGB.
 
+use std::sync::OnceLock;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rgb {
     pub r: u8,
@@ -30,7 +32,13 @@ pub struct Oklab {
     pub b: f32,
 }
 
+/// Every channel value's linear light, worked out once.
 fn srgb_to_linear(c: u8) -> f32 {
+    static TABLE: OnceLock<[f32; 256]> = OnceLock::new();
+    TABLE.get_or_init(|| std::array::from_fn(|c| linear(c as u8)))[c as usize]
+}
+
+fn linear(c: u8) -> f32 {
     let c = c as f32 / 255.0;
     if c <= 0.04045 {
         c / 12.92

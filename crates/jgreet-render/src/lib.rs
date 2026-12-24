@@ -111,7 +111,21 @@ impl Renderer {
             cell.set_bg(background);
             return;
         }
-        let lab = raw.map(Oklab::from_rgb);
+        // One colour all over (a lightning flash, a gif's flat areas): nothing
+        // to match, and the exact colour needs no conversion.
+        if self.profile == Profile::Truecolor && raw[1..].iter().all(|c| *c == raw[0]) {
+            let c = Color::Rgb(raw[0].r, raw[0].g, raw[0].b);
+            cell.set_char(' ').set_fg(c).set_bg(c);
+            return;
+        }
+        // Neighbours often share a colour; convert each run once.
+        let mut last = (raw[0], Oklab::from_rgb(raw[0]));
+        let lab = raw.map(|c| {
+            if c != last.0 {
+                last = (c, Oklab::from_rgb(c));
+            }
+            last.1
+        });
         // None = black, which must end up as the terminal background.
         let (ch, fg, bg) = match self.profile {
             Profile::Truecolor => {
