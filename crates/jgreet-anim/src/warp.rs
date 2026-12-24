@@ -262,6 +262,7 @@ impl Animation for Warp {
     fn poke(&mut self, poke: Poke) {
         match poke {
             Poke::Key => self.kick = (self.kick + tune::KICK).min(tune::KICK_MAX),
+            Poke::Cleared => {}
             Poke::AuthOk => {
                 if !self.engaged {
                     self.engaged = true;

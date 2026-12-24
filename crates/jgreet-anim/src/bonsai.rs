@@ -325,7 +325,7 @@ impl Animation for Bonsai {
         match poke {
             Poke::Key => self.burst = 1.0,
             Poke::AuthFailed => self.season = Season::Autumn,
-            Poke::AuthOk => {}
+            Poke::AuthOk | Poke::Cleared => {}
         }
     }
 

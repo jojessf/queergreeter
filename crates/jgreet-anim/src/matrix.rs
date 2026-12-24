@@ -138,7 +138,7 @@ impl Animation for Matrix {
                 self.flare = 1.0;
                 self.tint = 1.0;
             }
-            Poke::AuthOk => {}
+            Poke::AuthOk | Poke::Cleared => {}
         }
     }
 

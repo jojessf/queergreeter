@@ -354,6 +354,7 @@ impl Animation for Fog {
             }
             Poke::AuthFailed => self.surge = 1.0,
             Poke::AuthOk => self.lift = 1.0,
+            Poke::Cleared => {}
         }
     }
 

@@ -46,6 +46,8 @@ pub enum Poke {
     Key,
     AuthFailed,
     AuthOk,
+    /// What was typed so far has been thrown away.
+    Cleared,
 }
 
 /// What the login is doing right now, for animations that show it. As with

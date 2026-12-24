@@ -90,7 +90,7 @@ impl Animation for Plasma {
         let kick = match poke {
             Poke::Key => tune::HUE_KICK_KEY,
             Poke::AuthFailed => tune::HUE_KICK_FAIL,
-            Poke::AuthOk => return,
+            Poke::AuthOk | Poke::Cleared => return,
         };
         if self.pulse_on {
             self.pulse = 1.0;

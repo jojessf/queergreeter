@@ -587,7 +587,7 @@ impl Animation for BonsaiSakura {
         let petals = match poke {
             Poke::Key => tune::GUST_PETALS,
             Poke::AuthFailed => tune::FLURRY_PETALS,
-            Poke::AuthOk => return,
+            Poke::AuthOk | Poke::Cleared => return,
         };
         if self.gust < 0.3 {
             self.gust_dir = if self.wind() < 0.0 { -1.0 } else { 1.0 };

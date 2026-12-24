@@ -5,7 +5,8 @@
 //!
 //! It also stands in for a password box: a comet runs round the ring while a
 //! password is checked, it turns red after a wrong one, and amber while caps
-//! lock is on.
+//! lock is on. Clearing the password drops the waves and sends a grey pulse
+//! out of the ring.
 
 use std::f64::consts::{PI, TAU};
 
@@ -53,11 +54,20 @@ mod tune {
     pub const KEY_FADE: f64 = 0.25;
     pub const FAIL_FADE: f64 = 0.9;
     pub const BLEND: f64 = 0.12;
+    /// The grey pulse of a cleared password: time constant of its fade (s),
+    /// how far its ripples get (parts of the radius) and how fast (time
+    /// constant, s), their thickness (parts of the radius) and brightness.
+    pub const CLEAR_FADE: f64 = 0.35;
+    pub const CLEAR_REACH: f64 = 0.5;
+    pub const CLEAR_SPEED: f64 = 0.25;
+    pub const CLEAR_WIDTH: f64 = 0.09;
+    pub const CLEAR_LEVEL: f64 = 0.75;
     /// Anything dimmer (0..255) stays black, that is, see-through.
     pub const MIN: f64 = 9.0;
 }
 
 const RED: (Rgb, Rgb) = (Rgb::new(255, 20, 40), Rgb::new(255, 90, 60));
+const GREY: (Rgb, Rgb) = (Rgb::new(130, 134, 142), Rgb::new(185, 189, 198));
 const AMBER: (Rgb, Rgb) = (Rgb::new(255, 140, 0), Rgb::new(255, 200, 60));
 
 /// Colours and wave heights; see [`Default`] for the built-in ones.
@@ -127,6 +137,9 @@ pub struct Ring {
     /// 0..1 levels.
     key: f64,
     fail: f64,
+    clear: f64,
+    /// Seconds since the last clear.
+    since_clear: f64,
     checking: f64,
     caps: f64,
 }
@@ -144,6 +157,8 @@ impl Ring {
             status: Status::default(),
             key: 0.0,
             fail: 0.0,
+            clear: 0.0,
+            since_clear: 0.0,
             checking: 0.0,
             caps: 0.0,
         }
@@ -181,13 +196,17 @@ impl Ring {
     }
 
     /// A colour pair as it looks right now: red after a wrong password,
-    /// amber under caps lock.
+    /// amber under caps lock, grey just after a clear.
     fn tint(&self, c: (Rgb, Rgb)) -> ([f64; 3], [f64; 3]) {
-        let one = |c: Rgb, amber: Rgb, red: Rgb| {
+        let one = |c: Rgb, amber: Rgb, red: Rgb, grey: Rgb| {
             let c = lerp(floats(c), floats(amber), 0.85 * self.caps);
-            lerp(c, floats(red), self.fail)
+            let c = lerp(c, floats(red), self.fail);
+            lerp(c, floats(grey), self.clear)
         };
-        (one(c.0, AMBER.0, RED.0), one(c.1, AMBER.1, RED.1))
+        (
+            one(c.0, AMBER.0, RED.0, GREY.0),
+            one(c.1, AMBER.1, RED.1, GREY.1),
+        )
     }
 }
 
@@ -206,6 +225,8 @@ impl Animation for Ring {
         self.t += dt;
         self.key *= (-dt / tune::KEY_FADE).exp();
         self.fail *= (-dt / tune::FAIL_FADE).exp();
+        self.clear *= (-dt / tune::CLEAR_FADE).exp();
+        self.since_clear += dt;
         let ease = 1.0 - (-dt / tune::BLEND).exp();
         let goal = |on: bool| if on { 1.0 } else { 0.0 };
         self.checking += (goal(self.status.checking) - self.checking) * ease;
@@ -224,6 +245,13 @@ impl Animation for Ring {
                 self.add_waves();
             }
             Poke::AuthFailed => self.fail = 1.0,
+            Poke::Cleared => {
+                self.waves.clear();
+                self.key = 0.0;
+                self.fail = 0.0;
+                self.clear = 1.0;
+                self.since_clear = 0.0;
+            }
             Poke::AuthOk => {}
         }
     }
@@ -243,6 +271,9 @@ impl Animation for Ring {
         let breath = 1.0 + tune::BREATH * (self.t * tune::BREATH_SPEED).sin();
         let lift = tune::KEY_LEVEL * self.key.max(self.fail);
         let ring = self.tint(self.style.ring);
+        let ripple =
+            radius * tune::CLEAR_REACH * (1.0 - (-self.since_clear / tune::CLEAR_SPEED).exp());
+        let ripple_width = (radius * tune::CLEAR_WIDTH).max(1.0);
         let waves: Vec<_> = self
             .waves
             .iter()
@@ -266,6 +297,14 @@ impl Animation for Ring {
                 let mix = 0.5 + 0.5 * (angle + self.t * 0.4).sin();
                 add(&mut sum, lerp(ring.0, ring.1, mix), level);
                 total += level;
+
+                if self.clear > 0.01 {
+                    // One ripple outwards and one inwards.
+                    let off = (d.abs() - ripple) / ripple_width;
+                    let level = tune::CLEAR_LEVEL * self.clear * (-off * off).exp();
+                    add(&mut sum, floats(GREY.1), level);
+                    total += level;
+                }
 
                 for (wave, colours) in &waves {
                     let top = wave.height(angle) * radius;
@@ -367,6 +406,27 @@ mod tests {
             r.step(0.05);
         }
         assert!(r.waves.is_empty());
+    }
+
+    #[test]
+    fn clearing_drops_the_waves_and_pulses_grey() {
+        let (mut r, mut px) = ring();
+        let settle = |r: &mut Ring| (0..60).for_each(|_| r.step(0.1));
+        let before = picture(&r, &mut px);
+        r.poke(Poke::Key);
+        r.step(0.1);
+        r.poke(Poke::Cleared);
+        assert!(r.waves.is_empty());
+        r.step(0.03);
+        picture(&r, &mut px);
+        let c = px.get(48 + 16, 26);
+        assert!(c.r > 90 && c.r.abs_diff(c.b) < 40, "{c:?}");
+        settle(&mut r);
+        let after = picture(&r, &mut px);
+        let lit = |p: &[Rgb]| p.iter().filter(|c| !c.is_black()).count();
+        assert!(lit(&before).abs_diff(lit(&after)) < 200);
+        let c = px.get(48 + 16, 26);
+        assert!(c.b > 80 && c.r < 60, "{c:?}");
     }
 
     #[test]

@@ -160,7 +160,7 @@ impl Animation for Life {
                     self.random_pentomino();
                 }
             }
-            Poke::AuthOk => {}
+            Poke::AuthOk | Poke::Cleared => {}
         }
     }
 

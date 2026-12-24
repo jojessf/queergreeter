@@ -70,7 +70,8 @@ fit = "cover"        # gif only, optional: contain (default) | cover | stretch
     streaks) and back every 10-20 s; keys give it a kick.
   - `ring`: a softly glowing ring; each key sends smooth waves out of it at
     random places. A comet runs round it while a password is checked, it goes
-    red after a wrong one and amber under caps lock (from
+    red after a wrong one and amber under caps lock; `Poke::Cleared` drops the
+    waves and sends out a grey pulse (caps lock and checking come from
     `Scene::set_status`; the greeter doesn't call that yet). Best small, with
     `background = "transparent"` and `border = false`. Its own settings:
     `ring_colors = ["#0096dc", "#00fff0"]` (it drifts between the two),

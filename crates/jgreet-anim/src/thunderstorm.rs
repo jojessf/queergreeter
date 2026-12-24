@@ -227,7 +227,7 @@ impl Animation for Thunderstorm {
         let chance = match poke {
             Poke::Key => tune::KEY_STRIKE,
             Poke::AuthFailed => 1.0,
-            Poke::AuthOk => 0.0,
+            Poke::AuthOk | Poke::Cleared => 0.0,
         };
         if self.since >= tune::MIN_GAP && self.rng.random() < chance {
             self.strike();
